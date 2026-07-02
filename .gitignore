@@ -1,0 +1,7 @@
+# ignore everything
+*
+
+# except .gitignore itself and the scripts directory
+!.gitignore
+!scripts/
+!scripts/**

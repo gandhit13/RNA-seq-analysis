@@ -1,0 +1,864 @@
+# Load libraries ----------------------------------------------------------
+
+library(tidyverse)
+library(stringr)
+library(ggrepel)
+library(ggplot2)
+library(ggpubr)
+library(ggstatsplot)
+library(ggsignif)
+library(DESeq2)
+library(tidyr)
+library(rstatix) 
+library(ggstatsplot)
+library(patchwork)
+
+setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC")
+
+
+# Load TPM df of Acanthoxyla -----------------------------------------------------------
+
+# Function to load and clean TPM df
+load_tpm <- function(path, genome){
+  
+  # read df
+  df <- read_delim(file = path, delim = "\t") %>% 
+    as.data.frame() %>% 
+    mutate(Chr = map_chr(str_split(Chr, ";"), 1))
+  
+  # load sample names
+  sample_cols <- setdiff(colnames(df), c("Geneid", "Chr", "Length"))
+  
+  # add genome label to sample columns
+  df %>% rename_with(~paste0(genome, ".", .x), all_of(sample_cols)) %>% 
+    select(Geneid, Chr, starts_with(genome))
+}
+
+
+# Load TPM tables
+TPM_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
+
+tpm_axg_A1    <- load_tpm(file.path(TPM_DIR, "axg_A1_eagleVCF_gene_counts_tpm.txt"),    "axg_A1")
+tpm_axg_B     <- load_tpm(file.path(TPM_DIR, "axg_B_eagleVCF_gene_counts_tpm.txt"),     "axg_B")
+
+tpm_axp_A1    <- load_tpm(file.path(TPM_DIR, "axp_A1_eagleVCF_gene_counts_tpm.txt"),    "axp_A1")
+tpm_axp_B     <- load_tpm(file.path(TPM_DIR, "axp_B_eagleVCF_gene_counts_tpm.txt"),     "axp_B")
+
+tpm_axi_WB_A  <- load_tpm(file.path(TPM_DIR, "axi_WB_A_eagleVCF_gene_counts_tpm.txt"),  "axi_WB_A")
+tpm_axi_WB_B1 <- load_tpm(file.path(TPM_DIR, "axi_WB_B1_eagleVCF_gene_counts_tpm.txt"), "axi_WB_B1")
+
+tpm_axi_PG_A  <- load_tpm(file.path(TPM_DIR, "axi_PG_A_eagleVCF_gene_counts_tpm.txt"),  "axi_PG_A")
+tpm_axi_PG_B1 <- load_tpm(file.path(TPM_DIR, "axi_PG_B1_eagleVCF_gene_counts_tpm.txt"), "axi_PG_B1")
+
+tpm_axx_A1    <- load_tpm(file.path(TPM_DIR, "axx_A1_eagleVCF_gene_counts_tpm.txt"),    "axx_A1")
+tpm_axx_A3    <- load_tpm(file.path(TPM_DIR, "axx_A3_eagleVCF_gene_counts_tpm.txt"),    "axx_A3")
+
+# Quick check
+dim(tpm_axg_A1)
+head(tpm_axg_A1)
+
+colnames(tpm_axi_WB_A) 
+colnames(tpm_axi_PG_A)
+colnames(tpm_axg_A1) 
+colnames(tpm_axp_A1) 
+colnames(tpm_axx_A1) 
+
+# Clean colnames
+clean_colnames <- function(df) {
+  colnames(df) <- colnames(df) %>%
+    str_replace_all("\\.", "-") %>% # replace dots with hyphens
+    str_remove("^.*?(?=[A-Z]{3}-[A-Z]{2}-[A-Z]-\\d)")  %>% # remove prefix up to sample name
+    str_remove("-[A-Z0-9]+-ref$") # remove trailing hap.ref suffix
+  df
+}
+
+tpm_axg_A1    <- clean_colnames(tpm_axg_A1)
+tpm_axg_B     <- clean_colnames(tpm_axg_B)
+tpm_axp_A1    <- clean_colnames(tpm_axp_A1)
+tpm_axp_B     <- clean_colnames(tpm_axp_B)
+tpm_axi_WB_A  <- clean_colnames(tpm_axi_WB_A)
+tpm_axi_WB_B1 <- clean_colnames(tpm_axi_WB_B1)
+tpm_axi_PG_A  <- clean_colnames(tpm_axi_PG_A)
+tpm_axi_PG_B1 <- clean_colnames(tpm_axi_PG_B1)
+tpm_axx_A1    <- clean_colnames(tpm_axx_A1)
+tpm_axx_A3    <- clean_colnames(tpm_axx_A3)
+
+
+# Fix the col names in axx
+colnames(tpm_axx_A1) <- colnames(tpm_axx_A1) %>% str_remove("-A1-ref-ref-bam$")
+colnames(tpm_axx_A3) <- colnames(tpm_axx_A3) %>% str_remove("-A3-ref-ref-bam$")
+colnames(tpm_axx_A1)
+
+# Save cleaned TPM df
+CLEAN_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/clean_counts"
+#dir.create(CLEAN_DIR, showWarnings = FALSE, recursive = TRUE)
+#write_tsv(tpm_axg_A1,    file.path(CLEAN_DIR, "axg_A1_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axg_B,     file.path(CLEAN_DIR, "axg_B_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axp_A1,    file.path(CLEAN_DIR, "axp_A1_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axp_B,     file.path(CLEAN_DIR, "axp_B_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axi_WB_A,  file.path(CLEAN_DIR, "axi_WB_A_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axi_WB_B1, file.path(CLEAN_DIR, "axi_WB_B1_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axi_PG_A,  file.path(CLEAN_DIR, "axi_PG_A_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axi_PG_B1, file.path(CLEAN_DIR, "axi_PG_B1_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axx_A1,    file.path(CLEAN_DIR, "axx_A1_eagleVCF_tpm_clean.txt"))
+#write_tsv(tpm_axx_A3,    file.path(CLEAN_DIR, "axx_A3_eagleVCF_tpm_clean.txt"))
+#cat("Saved all clean TPM files to", CLEAN_DIR, "\n")
+
+
+# Define sample columns ---------------------------------------------------
+
+# axg
+axg_A1_L <- grep("AXG-AB-L", colnames(tpm_axg_A1), value = TRUE)
+axg_A1_O <- grep("AXG-AB-O", colnames(tpm_axg_A1), value = TRUE)
+axg_B_L  <- grep("AXG-AB-L", colnames(tpm_axg_B),  value = TRUE)
+axg_B_O  <- grep("AXG-AB-O", colnames(tpm_axg_B),  value = TRUE)
+
+# axp
+axp_A1_MK_L <- grep("AXP-MK-L", colnames(tpm_axp_A1), value = TRUE)
+axp_A1_MK_O <- grep("AXP-MK-O", colnames(tpm_axp_A1), value = TRUE)
+axp_A1_WB_L <- grep("AXP-WB-L", colnames(tpm_axp_A1), value = TRUE)
+axp_A1_WB_O <- grep("AXP-WB-O", colnames(tpm_axp_A1), value = TRUE)
+axp_B_MK_L  <- grep("AXP-MK-L", colnames(tpm_axp_B),  value = TRUE)
+axp_B_MK_O  <- grep("AXP-MK-O", colnames(tpm_axp_B),  value = TRUE)
+axp_B_WB_L  <- grep("AXP-WB-L", colnames(tpm_axp_B),  value = TRUE)
+axp_B_WB_O  <- grep("AXP-WB-O", colnames(tpm_axp_B),  value = TRUE)
+
+# axi_WB
+axi_WB_A_L  <- grep("AXI-WB-L", colnames(tpm_axi_WB_A),  value = TRUE)
+axi_WB_A_O  <- grep("AXI-WB-O", colnames(tpm_axi_WB_A),  value = TRUE)
+axi_WB_B1_L <- grep("AXI-WB-L", colnames(tpm_axi_WB_B1), value = TRUE)
+axi_WB_B1_O <- grep("AXI-WB-O", colnames(tpm_axi_WB_B1), value = TRUE)
+
+# axi_PG
+axi_PG_A_L  <- grep("AXI-PG-L", colnames(tpm_axi_PG_A),  value = TRUE)
+axi_PG_A_O  <- grep("AXI-PG-O", colnames(tpm_axi_PG_A),  value = TRUE)
+axi_PG_B1_L <- grep("AXI-PG-L", colnames(tpm_axi_PG_B1), value = TRUE)
+axi_PG_B1_O <- grep("AXI-PG-O", colnames(tpm_axi_PG_B1), value = TRUE)
+
+# axx — TA, AB, WB only (no BG population)
+axx_A1_TA_L <- grep("AXX-TA-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_TA_O <- grep("AXX-TA-O", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_AB_L <- grep("AXX-AB-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_AB_O <- grep("AXX-AB-O", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_WB_L <- grep("AXX-WB-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_WB_O <- grep("AXX-WB-O", colnames(tpm_axx_A1), value = TRUE)
+
+axx_A3_TA_L <- grep("AXX-TA-L", colnames(tpm_axx_A3), value = TRUE)
+axx_A3_TA_O <- grep("AXX-TA-O", colnames(tpm_axx_A3), value = TRUE)
+axx_A3_AB_L <- grep("AXX-AB-L", colnames(tpm_axx_A3), value = TRUE)
+axx_A3_AB_O <- grep("AXX-AB-O", colnames(tpm_axx_A3), value = TRUE)
+axx_A3_WB_L <- grep("AXX-WB-L", colnames(tpm_axx_A3), value = TRUE)
+axx_A3_WB_O <- grep("AXX-WB-O", colnames(tpm_axx_A3), value = TRUE)
+
+
+
+# Filter genes with TPM>1 in min replicates -------------------------------
+
+# Function to filter 
+filter_genes <- function(df, L_cols, O_cols){
+  min_reps <- function(cols) ifelse(length(cols) >= 4, 3, 2)
+  df %>% 
+    filter(
+      rowSums(across(all_of(L_cols)) > 1, na.rm = T) >= min_reps(L_cols),
+      rowSums(across(all_of(O_cols)) > 1, na.rm = T) >= min_reps(O_cols)
+    )
+}
+
+axg_A1_filt    <- filter_genes(tpm_axg_A1,    axg_A1_L,    axg_A1_O)
+axg_B_filt     <- filter_genes(tpm_axg_B,     axg_B_L,     axg_B_O)
+
+axp_A1_MK_filt <- filter_genes(tpm_axp_A1,    axp_A1_MK_L, axp_A1_MK_O)
+axp_A1_WB_filt <- filter_genes(tpm_axp_A1,    axp_A1_WB_L, axp_A1_WB_O)
+axp_B_MK_filt  <- filter_genes(tpm_axp_B,     axp_B_MK_L,  axp_B_MK_O)
+axp_B_WB_filt  <- filter_genes(tpm_axp_B,     axp_B_WB_L,  axp_B_WB_O)
+
+axi_WB_A_filt  <- filter_genes(tpm_axi_WB_A,  axi_WB_A_L,  axi_WB_A_O)
+axi_WB_B1_filt <- filter_genes(tpm_axi_WB_B1, axi_WB_B1_L, axi_WB_B1_O)
+axi_PG_A_filt  <- filter_genes(tpm_axi_PG_A,  axi_PG_A_L,  axi_PG_A_O)
+axi_PG_B1_filt <- filter_genes(tpm_axi_PG_B1, axi_PG_B1_L, axi_PG_B1_O)
+
+axx_A1_TA_filt <- filter_genes(tpm_axx_A1,    axx_A1_TA_L, axx_A1_TA_O)
+axx_A1_AB_filt <- filter_genes(tpm_axx_A1,    axx_A1_AB_L, axx_A1_AB_O)
+axx_A1_WB_filt <- filter_genes(tpm_axx_A1,    axx_A1_WB_L, axx_A1_WB_O)
+axx_A3_TA_filt <- filter_genes(tpm_axx_A3,    axx_A3_TA_L, axx_A3_TA_O)
+axx_A3_AB_filt <- filter_genes(tpm_axx_A3,    axx_A3_AB_L, axx_A3_AB_O)
+axx_A3_WB_filt <- filter_genes(tpm_axx_A3,    axx_A3_WB_L, axx_A3_WB_O)
+
+# Gene count summary after filtering
+gene_counts <- function(raw, filt, name) {
+  tibble(
+    dataset  = name,
+    n_raw    = nrow(raw),
+    n_filt   = nrow(filt),
+    n_removed = n_raw - n_filt,
+    pct_kept = round(n_filt / n_raw * 100, 1)
+  )
+}
+
+gene_count_summary <- bind_rows(
+  gene_counts(tpm_axg_A1,    axg_A1_filt,    "axg_A1"),
+  gene_counts(tpm_axg_B,     axg_B_filt,     "axg_B"),
+  gene_counts(tpm_axp_A1,    axp_A1_MK_filt, "axp_A1_MK"),
+  gene_counts(tpm_axp_A1,    axp_A1_WB_filt, "axp_A1_WB"),
+  gene_counts(tpm_axp_B,     axp_B_MK_filt,  "axp_B_MK"),
+  gene_counts(tpm_axp_B,     axp_B_WB_filt,  "axp_B_WB"),
+  gene_counts(tpm_axi_WB_A,  axi_WB_A_filt,  "axi_WB_A"),
+  gene_counts(tpm_axi_WB_B1, axi_WB_B1_filt, "axi_WB_B1"),
+  gene_counts(tpm_axi_PG_A,  axi_PG_A_filt,  "axi_PG_A"),
+  gene_counts(tpm_axi_PG_B1, axi_PG_B1_filt, "axi_PG_B1"),
+  gene_counts(tpm_axx_A1,    axx_A1_TA_filt, "axx_A1_TA"),
+  gene_counts(tpm_axx_A1,    axx_A1_AB_filt, "axx_A1_AB"),
+  gene_counts(tpm_axx_A1,    axx_A1_WB_filt, "axx_A1_WB"),
+  gene_counts(tpm_axx_A3,    axx_A3_TA_filt, "axx_A3_TA"),
+  gene_counts(tpm_axx_A3,    axx_A3_AB_filt, "axx_A3_AB"),
+  gene_counts(tpm_axx_A3,    axx_A3_WB_filt, "axx_A3_WB")
+)
+
+print(gene_count_summary)
+
+
+
+# Average TPM across replicates -------------------------------------------------------------
+
+# Function to average TPM
+avg_tpm <- function(df, L_cols, O_cols) {
+  df %>%
+    mutate(
+      avg_L = rowMeans(select(., all_of(L_cols)), na.rm = TRUE),
+      avg_O = rowMeans(select(., all_of(O_cols)), na.rm = TRUE)
+    ) %>%
+    select(Geneid, Chr, avg_L, avg_O)
+}
+
+axg_A1_avg    <- avg_tpm(axg_A1_filt,    axg_A1_L,    axg_A1_O)
+axg_B_avg     <- avg_tpm(axg_B_filt,     axg_B_L,     axg_B_O)
+
+axp_A1_MK_avg <- avg_tpm(axp_A1_MK_filt, axp_A1_MK_L, axp_A1_MK_O)
+axp_A1_WB_avg <- avg_tpm(axp_A1_WB_filt, axp_A1_WB_L, axp_A1_WB_O)
+axp_B_MK_avg  <- avg_tpm(axp_B_MK_filt,  axp_B_MK_L,  axp_B_MK_O)
+axp_B_WB_avg  <- avg_tpm(axp_B_WB_filt,  axp_B_WB_L,  axp_B_WB_O)
+
+axi_WB_A_avg  <- avg_tpm(axi_WB_A_filt,  axi_WB_A_L,  axi_WB_A_O)
+axi_WB_B1_avg <- avg_tpm(axi_WB_B1_filt, axi_WB_B1_L, axi_WB_B1_O)
+axi_PG_A_avg  <- avg_tpm(axi_PG_A_filt,  axi_PG_A_L,  axi_PG_A_O)
+axi_PG_B1_avg <- avg_tpm(axi_PG_B1_filt, axi_PG_B1_L, axi_PG_B1_O)
+
+axx_A1_TA_avg <- avg_tpm(axx_A1_TA_filt, axx_A1_TA_L, axx_A1_TA_O)
+axx_A1_AB_avg <- avg_tpm(axx_A1_AB_filt, axx_A1_AB_L, axx_A1_AB_O)
+axx_A1_WB_avg <- avg_tpm(axx_A1_WB_filt, axx_A1_WB_L, axx_A1_WB_O)
+axx_A3_TA_avg <- avg_tpm(axx_A3_TA_filt, axx_A3_TA_L, axx_A3_TA_O)
+axx_A3_AB_avg <- avg_tpm(axx_A3_AB_filt, axx_A3_AB_L, axx_A3_AB_O)
+axx_A3_WB_avg <- avg_tpm(axx_A3_WB_filt, axx_A3_WB_L, axx_A3_WB_O)
+
+
+# Summarize TPM results
+summary_avg_tpm <- bind_rows(
+  axg_A1    = axg_A1_avg,
+  axg_B     = axg_B_avg,
+  axp_A1_MK = axp_A1_MK_avg, axp_B_MK  = axp_B_MK_avg,
+  axp_A1_WB = axp_A1_WB_avg, axp_B_WB  = axp_B_WB_avg,
+  axi_WB_A  = axi_WB_A_avg,  axi_WB_B1 = axi_WB_B1_avg,
+  axi_PG_A  = axi_PG_A_avg,  axi_PG_B1 = axi_PG_B1_avg,
+  axx_A1_TA = axx_A1_TA_avg, axx_A3_TA = axx_A3_TA_avg,
+  axx_A1_AB = axx_A1_AB_avg, axx_A3_AB = axx_A3_AB_avg,
+  axx_A1_WB = axx_A1_WB_avg, axx_A3_WB = axx_A3_WB_avg,
+  .id = "dataset"
+) %>%
+  pivot_longer(cols = c(avg_L, avg_O), names_to = "tissue", values_to = "avg_TPM") %>%
+  mutate(tissue = recode(tissue, avg_L = "leg", avg_O = "ovary")) %>%
+  group_by(dataset, tissue) %>%
+  summarise(
+    mean_TPM   = mean(avg_TPM,   na.rm = TRUE),
+    median_TPM = median(avg_TPM, na.rm = TRUE),
+    n_genes    = n(),
+    .groups    = "drop"
+  )
+
+print(summary_avg_tpm)
+
+
+# Calculate log2(TPM+1) ---------------------------------------------------
+
+log2_avg <- function(df){
+  df %>% 
+    mutate(log2_L = log2(avg_L + 1), 
+           log2_O = log2(avg_O + 1))
+}
+
+axg_A1_log2    <- log2_avg(axg_A1_avg)
+axg_B_log2     <- log2_avg(axg_B_avg)
+
+axp_A1_MK_log2 <- log2_avg(axp_A1_MK_avg)
+axp_A1_WB_log2 <- log2_avg(axp_A1_WB_avg)
+axp_B_MK_log2  <- log2_avg(axp_B_MK_avg)
+axp_B_WB_log2  <- log2_avg(axp_B_WB_avg)
+
+axi_WB_A_log2  <- log2_avg(axi_WB_A_avg)
+axi_WB_B1_log2 <- log2_avg(axi_WB_B1_avg)
+axi_PG_A_log2  <- log2_avg(axi_PG_A_avg)
+axi_PG_B1_log2 <- log2_avg(axi_PG_B1_avg)
+
+axx_A1_TA_log2 <- log2_avg(axx_A1_TA_avg)
+axx_A1_AB_log2 <- log2_avg(axx_A1_AB_avg)
+axx_A1_WB_log2 <- log2_avg(axx_A1_WB_avg)
+axx_A3_TA_log2 <- log2_avg(axx_A3_TA_avg)
+axx_A3_AB_log2 <- log2_avg(axx_A3_AB_avg)
+axx_A3_WB_log2 <- log2_avg(axx_A3_WB_avg)
+
+
+
+# Subset to common orthologs between AXG, AXP, AXI ------------------------
+
+# Load orthogroups
+ogs <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axg_axp_axi_allhaps.tsv",
+                  delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
+
+dim(ogs) #8808
+
+# Function to subset df to orthogroups
+subset_ortho <- function(df, ogs, col) {
+  ogs %>%
+    select(Orthogroup, all_of(col)) %>%
+    dplyr::rename(Geneid = all_of(col)) %>%
+    inner_join(df, by = "Geneid")
+}
+
+
+# Subset to those common orthogroups
+axg_A1_ortho    <- subset_ortho(axg_A1_log2,    ogs, "axg_A1")
+axg_B_ortho     <- subset_ortho(axg_B_log2,     ogs, "axg_A3_B")
+axp_A1_MK_ortho <- subset_ortho(axp_A1_MK_log2, ogs, "axp_A1")
+axp_A1_WB_ortho <- subset_ortho(axp_A1_WB_log2, ogs, "axp_A1")
+axp_B_MK_ortho  <- subset_ortho(axp_B_MK_log2,  ogs, "axp_B")
+axp_B_WB_ortho  <- subset_ortho(axp_B_WB_log2,  ogs, "axp_B")
+axi_WB_A_ortho  <- subset_ortho(axi_WB_A_log2,  ogs, "axi_A")
+axi_WB_B1_ortho <- subset_ortho(axi_WB_B1_log2, ogs, "axi_B1")
+axi_PG_A_ortho  <- subset_ortho(axi_PG_A_log2,  ogs, "axi_A")
+axi_PG_B1_ortho <- subset_ortho(axi_PG_B1_log2, ogs, "axi_B1")
+
+
+# Subset to GLOBAL shared set across all lineages
+
+shared_global <- Reduce(intersect, list(
+  axg_A1_ortho$Orthogroup,
+  axg_B_ortho$Orthogroup,
+  axp_A1_MK_ortho$Orthogroup,
+  axp_A1_WB_ortho$Orthogroup,
+  axp_B_MK_ortho$Orthogroup,
+  axp_B_WB_ortho$Orthogroup,
+  axi_WB_A_ortho$Orthogroup,
+  axi_WB_B1_ortho$Orthogroup,
+  axi_PG_A_ortho$Orthogroup,
+  axi_PG_B1_ortho$Orthogroup
+))
+message("Global shared orthogroups across AXG + AXP + AXI: ", length(shared_global)) #949
+
+axg_A1_ortho_global    <- axg_A1_ortho    %>% filter(Orthogroup %in% shared_global)
+axg_B_ortho_global     <- axg_B_ortho     %>% filter(Orthogroup %in% shared_global)
+axp_A1_MK_ortho_global <- axp_A1_MK_ortho %>% filter(Orthogroup %in% shared_global)
+axp_A1_WB_ortho_global <- axp_A1_WB_ortho %>% filter(Orthogroup %in% shared_global)
+axp_B_MK_ortho_global  <- axp_B_MK_ortho  %>% filter(Orthogroup %in% shared_global)
+axp_B_WB_ortho_global  <- axp_B_WB_ortho  %>% filter(Orthogroup %in% shared_global)
+axi_WB_A_ortho_global  <- axi_WB_A_ortho  %>% filter(Orthogroup %in% shared_global)
+axi_WB_B1_ortho_global <- axi_WB_B1_ortho %>% filter(Orthogroup %in% shared_global)
+axi_PG_A_ortho_global  <- axi_PG_A_ortho  %>% filter(Orthogroup %in% shared_global)
+axi_PG_B1_ortho_global <- axi_PG_B1_ortho %>% filter(Orthogroup %in% shared_global)
+
+
+# Plot using global shared orthologs --------------------------------------
+
+to_long <- function(df, lineage_val, subgenome_val) {
+  df %>%
+    select(Orthogroup, Geneid, log2_L, log2_O) %>%
+    pivot_longer(
+      cols      = c(log2_L, log2_O),
+      names_to  = "tissue",
+      values_to = "log2TPM"
+    ) %>%
+    mutate(
+      tissue    = recode(tissue, "log2_L" = "Leg", "log2_O" = "Ovary"),
+      lineage   = lineage_val,
+      subgenome = subgenome_val,
+      group     = paste(lineage_val, subgenome_val, sep = "_")
+    )
+}
+
+all_ortho_TPM_long <- bind_rows(
+  to_long(axg_A1_ortho_global,    "AXG",    "A1"),
+  to_long(axg_B_ortho_global,     "AXG",    "B"),
+  to_long(axp_A1_MK_ortho_global, "AXP_MK", "A1"),
+  to_long(axp_B_MK_ortho_global,  "AXP_MK", "B"),
+  to_long(axp_A1_WB_ortho_global, "AXP_WB", "A1"),
+  to_long(axp_B_WB_ortho_global,  "AXP_WB", "B"),
+  to_long(axi_WB_A_ortho_global,  "AXI_WB", "A"),
+  to_long(axi_WB_B1_ortho_global, "AXI_WB", "B1"),
+  to_long(axi_PG_A_ortho_global,  "AXI_PG", "A"),
+  to_long(axi_PG_B1_ortho_global, "AXI_PG", "B1")
+)
+
+axg_long  <- all_ortho_TPM_long %>% filter(grepl("^AXG", lineage ))
+axp_long  <- all_ortho_TPM_long %>% filter(grepl("^AXP", lineage ))
+axi_long  <- all_ortho_TPM_long %>% filter(grepl("^AXI", lineage ))
+axg_axp_axi_long <- bind_rows(axg_long, axp_long, axi_long)
+
+hap_colours_group <- c(
+  "AXG_A1"    = "#4A7BB7", "AXG_B"     = "#D76C6C",
+  "AXP_MK_A1" = "#4A7BB7", "AXP_MK_B"  = "#D76C6C",
+  "AXP_WB_A1" = "#4A7BB7", "AXP_WB_B"  = "#D76C6C",
+  "AXI_WB_A"  = "#4A7BB7", "AXI_WB_B1" = "#D76C6C",
+  "AXI_PG_A"  = "#4A7BB7", "AXI_PG_B1" = "#D76C6C"
+)
+
+comparisons_axg_axp_axi <- list(
+  c("AXG_A1",    "AXG_B"),
+  c("AXP_MK_A1", "AXP_MK_B"),
+  c("AXP_WB_A1", "AXP_WB_B"),
+  c("AXI_WB_A",  "AXI_WB_B1"),
+  c("AXI_PG_A",  "AXI_PG_B1")
+)
+
+# Stats
+stats_axg_axp_axi <- axg_axp_axi_long %>%
+  group_by(tissue, lineage ) %>%
+  group_modify(~ {
+    wt <- wilcox_test(.x, log2TPM ~ subgenome, exact = FALSE)
+    ef <- wilcox_effsize(.x, log2TPM ~ subgenome)
+    bind_cols(wt, ef %>% select(effsize, magnitude))
+  }) %>%
+  ungroup() %>%
+  group_by(tissue) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup() %>%
+  mutate(label = paste0("Padj=", formatC(p_adj, format = "e", digits = 2),
+                        "\nr=", round(effsize, 2)))
+
+stats_axg_axp_axi
+
+#write.table(stats_axg_axp_axi,
+ #           "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots/stats_axg_axp_axi_eagleVCF_commonOrtho.tsv",
+ #           sep = "\t", row.names = FALSE, quote = FALSE)
+
+
+# Plot function
+
+make_axg_axp_axi_plot <- function(tissue_val) {
+  dat <- axg_axp_axi_long %>% filter(tissue == tissue_val)
+  
+  stats_tissue <- stats_axg_axp_axi %>%
+    filter(tissue == tissue_val) %>%
+    mutate(lineage = factor(lineage,
+                            levels = c("AXG", "AXP_MK", "AXP_WB", "AXI_WB", "AXI_PG"))) %>%
+    arrange(lineage)
+  
+  labels      <- stats_tissue$label
+  y_max       <- max(dat$log2TPM, na.rm = TRUE)
+  n_comp      <- length(comparisons_axg_axp_axi)
+  y_positions <- rep(y_max + 2, n_comp)
+  
+  ggbetweenstats(
+    data                 = dat,
+    x                    = group,
+    y                    = log2TPM,
+    type                 = "nonparametric",
+    p.adjust.method      = "BH",
+    pairwise.comparisons = FALSE,
+    pairwise.display     = "none",
+    bf.message           = FALSE,
+    results.subtitle     = FALSE,
+    caption              = NULL,
+    xlab                 = NULL,
+    ylab                 = "log2(TPM+1)",
+    title                = paste("Eagle_VCF (common orthologs) -", tissue_val),
+    ggtheme              = theme_classic(base_size = 12)
+  ) +
+    scale_color_manual(values = hap_colours_group,
+                       aesthetics = c("colour", "fill")) +
+    geom_signif(
+      comparisons      = comparisons_axg_axp_axi,
+      annotations      = labels,
+      y_position       = y_positions,
+      map_signif_level = FALSE,
+      tip_length       = 0.02,
+      textsize         = 2.5
+    ) +
+    coord_cartesian(ylim = c(0, y_max + 6))
+}
+
+plot_leg   <- make_axg_axp_axi_plot("Leg")
+plot_ovary <- make_axg_axp_axi_plot("Ovary")
+
+plot_leg
+plot_ovary
+
+ggsave(file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots", "eagleVCF_leg_commonOrtho.pdf"),
+       plot_leg,   width = 14, height = 7)
+ggsave(file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots", "eagleVCF_ovary_commonOrtho.pdf"),
+       plot_ovary, width = 14, height = 7)
+
+
+
+# Subset to common ortho removing AXP_MK ------------------------------
+
+shared_global_2 <- Reduce(intersect, list(
+  axg_A1_ortho$Orthogroup,
+  axg_B_ortho$Orthogroup,
+  axp_A1_WB_ortho$Orthogroup,
+  axp_B_WB_ortho$Orthogroup,
+  axi_WB_A_ortho$Orthogroup,
+  axi_WB_B1_ortho$Orthogroup,
+  axi_PG_A_ortho$Orthogroup,
+  axi_PG_B1_ortho$Orthogroup
+))
+message("Global shared orthogroups across AXG + AXP + AXI: ", length(shared_global_2)) #2961
+
+axg_A1_ortho_global_2    <- axg_A1_ortho    %>% filter(Orthogroup %in% shared_global_2)
+axg_B_ortho_global_2     <- axg_B_ortho     %>% filter(Orthogroup %in% shared_global_2)
+axp_A1_WB_ortho_global_2 <- axp_A1_WB_ortho %>% filter(Orthogroup %in% shared_global_2)
+axp_B_WB_ortho_global_2  <- axp_B_WB_ortho  %>% filter(Orthogroup %in% shared_global_2)
+axi_WB_A_ortho_global_2  <- axi_WB_A_ortho  %>% filter(Orthogroup %in% shared_global_2)
+axi_WB_B1_ortho_global_2 <- axi_WB_B1_ortho %>% filter(Orthogroup %in% shared_global_2)
+axi_PG_A_ortho_global_2  <- axi_PG_A_ortho  %>% filter(Orthogroup %in% shared_global_2)
+axi_PG_B1_ortho_global_2 <- axi_PG_B1_ortho %>% filter(Orthogroup %in% shared_global_2)
+
+# Build long df
+all_global_long_2 <- bind_rows(
+  to_long(axg_A1_ortho_global,    "AXG",    "A1"),
+  to_long(axg_B_ortho_global,     "AXG",    "B"),
+  to_long(axp_A1_WB_ortho_global, "AXP_WB", "A1"),
+  to_long(axp_B_WB_ortho_global,  "AXP_WB", "B"),
+  to_long(axi_WB_A_ortho_global,  "AXI_WB", "A"),
+  to_long(axi_WB_B1_ortho_global, "AXI_WB", "B1"),
+  to_long(axi_PG_A_ortho_global,  "AXI_PG", "A"),
+  to_long(axi_PG_B1_ortho_global, "AXI_PG", "B1")
+)
+
+
+# PLOT
+comparisons_2 <- list(
+  c("AXG_A1",    "AXG_B"),
+  c("AXP_WB_A1", "AXP_WB_B"),
+  c("AXI_WB_A",  "AXI_WB_B1"),
+  c("AXI_PG_A",  "AXI_PG_B1")
+)
+
+hap_colours_2 <- c(
+  "AXG_A1"    = "#4A7BB7", "AXG_B"     = "#D76C6C",
+  "AXP_WB_A1" = "#4A7BB7", "AXP_WB_B"  = "#D76C6C",
+  "AXI_WB_A"  = "#4A7BB7", "AXI_WB_B1" = "#D76C6C",
+  "AXI_PG_A"  = "#4A7BB7", "AXI_PG_B1" = "#D76C6C"
+)
+
+# Stats
+stats_global_2 <- all_global_long_2 %>%
+  group_by(tissue, lineage) %>%
+  group_modify(~ {
+    wt <- wilcox_test(.x, log2TPM ~ subgenome, exact = FALSE)
+    ef <- wilcox_effsize(.x, log2TPM ~ subgenome)
+    bind_cols(wt, ef %>% select(effsize, magnitude))
+  }) %>%
+  ungroup() %>%
+  group_by(tissue) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup() %>%
+  mutate(label = paste0("Padj=", formatC(p_adj, format = "e", digits = 2),
+                        "\nr=", round(effsize, 2)))
+stats_global_2
+
+# Plot
+make_global_plot_2 <- function(tissue_val) {
+  
+  dat <- all_global_long_2 %>% filter(tissue == tissue_val)
+  
+  stats_tissue <- stats_global_2 %>%
+    filter(tissue == tissue_val) %>%
+    mutate(lineage = factor(lineage,
+                            levels = c("AXG", "AXP_WB", "AXI_WB", "AXI_PG"))) %>%
+    arrange(lineage)
+  
+  labels      <- stats_tissue$label
+  y_max       <- max(dat$log2TPM, na.rm = TRUE)
+  y_positions <- rep(y_max + 2, length(comparisons_2))
+  
+  ggbetweenstats(
+    data                 = dat,
+    x                    = group,
+    y                    = log2TPM,
+    type                 = "nonparametric",
+    p.adjust.method      = "BH",
+    pairwise.comparisons = FALSE,
+    pairwise.display     = "none",
+    bf.message           = FALSE,
+    results.subtitle     = FALSE,
+    caption              = NULL,
+    xlab                 = NULL,
+    ylab                 = "log2(TPM+1)",
+    title                = paste("Eagle-VCF (common orthologs removing AXP-MK) - ", tissue_val),
+    ggtheme              = theme_classic(base_size = 12)
+  ) +
+    scale_color_manual(values = hap_colours_2,
+                       aesthetics = c("colour", "fill")) +
+    geom_signif(
+      comparisons      = comparisons_2,
+      annotations      = labels,
+      y_position       = y_positions,
+      map_signif_level = FALSE,
+      tip_length       = 0.02,
+      textsize         = 2.5
+    ) +
+    coord_cartesian(ylim = c(0, y_max + 6))
+}
+
+plot_global_2_leg   <- make_global_plot_2("Leg")
+plot_global_2_ovary <- make_global_plot_2("Ovary")
+
+plot_global_2_leg
+plot_global_2_ovary
+
+
+# Subset to lineage-specific orthologs for AXG, AXP, AXI ------------------
+
+OG_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups"
+
+ogs_axg <- read_delim(file.path(OG_DIR, "SCO_axg_A1vA2vB.tsv"), delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
+dim(ogs_axg)
+
+ogs_axp <- read_delim(file.path(OG_DIR, "SCO_axp_A1vA2vB.tsv"), delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
+dim(ogs_axp)
+
+ogs_axi <- read_delim(file.path(OG_DIR, "SCO_axi_AvB1vB2.tsv"), delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
+dim(ogs_axi)
+
+# Fuction to subset orthologs
+subset_ortho <- function(df, ogs, col) {
+  ogs %>%
+    select(Orthogroup, all_of(col)) %>%
+    setNames(c("Orthogroup", "Geneid")) %>%
+    inner_join(df, by = "Geneid")
+}
+
+# AXG
+axg_A1_ortho_ls <- subset_ortho(axg_A1_log2, ogs_axg, "axg_A1")
+axg_B_ortho_ls  <- subset_ortho(axg_B_log2,  ogs_axg, "axg_A3_B")
+
+shared_axg_ls <- intersect(axg_A1_ortho_ls$Orthogroup, axg_B_ortho_ls$Orthogroup)
+message("AXG lineage-specific shared orthogroups: ", length(shared_axg_ls)) #5202
+
+axg_A1_ortho_ls <- axg_A1_ortho_ls %>% filter(Orthogroup %in% shared_axg_ls)
+axg_B_ortho_ls  <- axg_B_ortho_ls  %>% filter(Orthogroup %in% shared_axg_ls)
+
+# AXP
+axp_A1_MK_ortho_ls <- subset_ortho(axp_A1_MK_log2, ogs_axp, "axp_A1")
+axp_A1_WB_ortho_ls <- subset_ortho(axp_A1_WB_log2, ogs_axp, "axp_A1")
+axp_B_MK_ortho_ls  <- subset_ortho(axp_B_MK_log2,  ogs_axp, "axp_B")
+axp_B_WB_ortho_ls  <- subset_ortho(axp_B_WB_log2,  ogs_axp, "axp_B")
+
+shared_axp_MK_ls <- intersect(axp_A1_MK_ortho_ls$Orthogroup, axp_B_MK_ortho_ls$Orthogroup)
+shared_axp_WB_ls <- intersect(axp_A1_WB_ortho_ls$Orthogroup, axp_B_WB_ortho_ls$Orthogroup)
+message("AXP MK lineage-specific shared orthogroups: ", length(shared_axp_MK_ls)) #1633
+message("AXP WB lineage-specific shared orthogroups: ", length(shared_axp_WB_ls)) #5575
+
+axp_A1_MK_ortho_ls <- axp_A1_MK_ortho_ls %>% filter(Orthogroup %in% shared_axp_MK_ls)
+axp_B_MK_ortho_ls  <- axp_B_MK_ortho_ls  %>% filter(Orthogroup %in% shared_axp_MK_ls)
+axp_A1_WB_ortho_ls <- axp_A1_WB_ortho_ls %>% filter(Orthogroup %in% shared_axp_WB_ls)
+axp_B_WB_ortho_ls  <- axp_B_WB_ortho_ls  %>% filter(Orthogroup %in% shared_axp_WB_ls)
+
+
+# AXI
+axi_WB_A_ortho_ls  <- subset_ortho(axi_WB_A_log2,  ogs_axi, "axi_A")
+axi_WB_B1_ortho_ls <- subset_ortho(axi_WB_B1_log2, ogs_axi, "axi_B1")
+axi_PG_A_ortho_ls  <- subset_ortho(axi_PG_A_log2,  ogs_axi, "axi_A")
+axi_PG_B1_ortho_ls <- subset_ortho(axi_PG_B1_log2, ogs_axi, "axi_B1")
+
+shared_axi_WB_ls <- intersect(axi_WB_A_ortho_ls$Orthogroup,  axi_WB_B1_ortho_ls$Orthogroup)
+shared_axi_PG_ls <- intersect(axi_PG_A_ortho_ls$Orthogroup,  axi_PG_B1_ortho_ls$Orthogroup)
+message("AXI WB lineage-specific shared orthogroups: ", length(shared_axi_WB_ls)) #5433
+message("AXI PG lineage-specific shared orthogroups: ", length(shared_axi_PG_ls)) #5981
+
+axi_WB_A_ortho_ls  <- axi_WB_A_ortho_ls  %>% filter(Orthogroup %in% shared_axi_WB_ls)
+axi_WB_B1_ortho_ls <- axi_WB_B1_ortho_ls %>% filter(Orthogroup %in% shared_axi_WB_ls)
+axi_PG_A_ortho_ls  <- axi_PG_A_ortho_ls  %>% filter(Orthogroup %in% shared_axi_PG_ls)
+axi_PG_B1_ortho_ls <- axi_PG_B1_ortho_ls %>% filter(Orthogroup %in% shared_axi_PG_ls)
+
+
+# Gene count summary
+
+gene_count_summary_ls <- bind_rows(
+  gene_counts(axg_A1_log2,    axg_A1_ortho_ls,    "axg_A1_ls"),
+  gene_counts(axg_B_log2,     axg_B_ortho_ls,     "axg_B_ls"),
+  gene_counts(axp_A1_MK_log2, axp_A1_MK_ortho_ls, "axp_A1_MK_ls"),
+  gene_counts(axp_B_MK_log2,  axp_B_MK_ortho_ls,  "axp_B_MK_ls"),
+  gene_counts(axp_A1_WB_log2, axp_A1_WB_ortho_ls, "axp_A1_WB_ls"),
+  gene_counts(axp_B_WB_log2,  axp_B_WB_ortho_ls,  "axp_B_WB_ls"),
+  gene_counts(axi_WB_A_log2,  axi_WB_A_ortho_ls,  "axi_WB_A_ls"),
+  gene_counts(axi_WB_B1_log2, axi_WB_B1_ortho_ls, "axi_WB_B1_ls"),
+  gene_counts(axi_PG_A_log2,  axi_PG_A_ortho_ls,  "axi_PG_A_ls"),
+  gene_counts(axi_PG_B1_log2, axi_PG_B1_ortho_ls, "axi_PG_B1_ls")
+)
+
+print(gene_count_summary_ls)
+
+
+# Plot using lineage-specific orthologs --------------------------------------
+
+to_long <- function(df, lineage_val, subgenome_val) {
+  df %>%
+    select(Orthogroup, Geneid, log2_L, log2_O) %>%
+    pivot_longer(
+      cols      = c(log2_L, log2_O),
+      names_to  = "tissue",
+      values_to = "log2TPM"
+    ) %>%
+    mutate(
+      tissue    = recode(tissue, "log2_L" = "Leg", "log2_O" = "Ovary"),
+      lineage   = lineage_val,
+      subgenome = subgenome_val,
+      group     = paste(lineage_val, subgenome_val, sep = "_")
+    )
+}
+
+# AXG
+axg_long_ls <- bind_rows(
+  to_long(axg_A1_ortho_ls, "AXG", "A1"),
+  to_long(axg_B_ortho_ls,  "AXG", "B")
+)
+
+# AXP WB  
+axp_MK_long_ls <- bind_rows(
+  to_long(axp_A1_MK_ortho_ls, "AXP_MK", "A1"),
+  to_long(axp_B_MK_ortho_ls,  "AXP_MK", "B")
+)
+
+# AXP MK  
+axp_WB_long_ls <- bind_rows(
+  to_long(axp_A1_WB_ortho_ls, "AXP_WB", "A1"),
+  to_long(axp_B_WB_ortho_ls,  "AXP_WB", "B")
+)
+
+# AXI WB
+axi_WB_long_ls <- bind_rows(
+  to_long(axi_WB_A_ortho_ls,  "AXI_WB", "A"),
+  to_long(axi_WB_B1_ortho_ls, "AXI_WB", "B1")
+)
+
+# AXI PG
+axi_PG_long_ls <- bind_rows(
+  to_long(axi_PG_A_ortho_ls,  "AXI_PG", "A"),
+  to_long(axi_PG_B1_ortho_ls, "AXI_PG", "B1")
+)
+
+# Combine all
+all_ls_long <- bind_rows(axg_long_ls, axp_WB_long_ls, axp_MK_long_ls, axi_WB_long_ls, axi_PG_long_ls)
+
+
+comparisons_ls <- list(
+  c("AXG_A1",    "AXG_B"),
+  c("AXP_MK_A1", "AXP_MK_B"),
+  c("AXP_WB_A1", "AXP_WB_B"),
+  c("AXI_WB_A",  "AXI_WB_B1"),
+  c("AXI_PG_A",  "AXI_PG_B1")
+)
+
+hap_colours_ls <- c(
+  "AXG_A1"    = "#4A7BB7", "AXG_B"     = "#D76C6C",
+  "AXP_MK_A1" = "#4A7BB7", "AXP_MK_B"  = "#D76C6C",
+  "AXP_WB_A1" = "#4A7BB7", "AXP_WB_B"  = "#D76C6C",
+  "AXI_WB_A"  = "#4A7BB7", "AXI_WB_B1" = "#D76C6C",
+  "AXI_PG_A"  = "#4A7BB7", "AXI_PG_B1" = "#D76C6C"
+)
+
+
+# Stats
+stats_ls <- all_ls_long %>%
+  group_by(tissue, lineage) %>%
+  group_modify(~ {
+    wt <- wilcox_test(.x, log2TPM ~ subgenome, exact = FALSE)
+    ef <- wilcox_effsize(.x, log2TPM ~ subgenome)
+    bind_cols(wt, ef %>% select(effsize, magnitude))
+  }) %>%
+  ungroup() %>%
+  group_by(tissue) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup() %>%
+  mutate(label = paste0("Padj=", formatC(p_adj, format = "e", digits = 2),
+                        "\nr=", round(effsize, 2)))
+
+
+stats_ls
+#write.table(stats_ls, file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots/", "stats_ls_eagleVCF.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)
+
+
+# Plot function
+make_ls_combined_plot <- function(tissue_val) {
+  dat <- all_ls_long %>% filter(tissue == tissue_val)
+  
+  stats_tissue <- stats_ls %>%
+    filter(tissue == tissue_val) %>%
+    mutate(lineage = factor(lineage,
+                            levels = c("AXG", "AXP_MK", "AXP_WB", "AXI_WB", "AXI_PG"))) %>%
+    arrange(lineage)
+  
+  labels      <- stats_tissue$label
+  y_max       <- max(dat$log2TPM, na.rm = TRUE)
+  y_positions <- rep(y_max + 2, length(comparisons_ls))
+  
+  ggbetweenstats(
+    data                 = dat,
+    x                    = group,
+    y                    = log2TPM,
+    type                 = "nonparametric",
+    p.adjust.method      = "BH",
+    pairwise.comparisons = FALSE,
+    pairwise.display     = "none",
+    bf.message           = FALSE,
+    results.subtitle     = FALSE,
+    caption              = NULL,
+    xlab                 = NULL,
+    ylab                 = "log2(TPM+1)",
+    title                = paste("Eagle-VCF (lineage-specific orthologs) -", tissue_val),
+    ggtheme              = theme_classic(base_size = 12)
+  ) +
+    scale_color_manual(values = hap_colours_ls,
+                       aesthetics = c("colour", "fill")) +
+    geom_signif(
+      comparisons      = comparisons_ls,
+      annotations      = labels,
+      y_position       = y_positions,
+      map_signif_level = FALSE,
+      tip_length       = 0.02,
+      textsize         = 2.5
+    ) +
+    coord_cartesian(ylim = c(0, y_max + 6))
+}
+
+
+plot_ls_leg   <- make_ls_combined_plot("Leg")
+plot_ls_ovary <- make_ls_combined_plot("Ovary")
+
+plot_ls_leg
+plot_ls_ovary
+
+
+ggsave(file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots", "eagleVCF_leg_lineageOrtho.pdf"),
+       plot_ls_leg,   width = 14, height = 7)
+ggsave(file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots", "eagleVCF_ovary_lineageOrtho.pdf"),
+       plot_ls_ovary, width = 14, height = 7)
+
+
+
+
+
+
+
+
+
+
+
+
