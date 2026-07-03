@@ -964,7 +964,7 @@ cat("Background A:", length(background_A_pooled), " | B:", length(background_B_p
 # 16a. GO - per population/dominance/tissue -------------------------------------------------------------------------
 # see: https://github.com/dadrasarmin/enrichment_analysis_for_non_model_organism
 
-# Load GO ontology database
+## Load GO ontology database----------------------------------
 # The .obo file contains the full GO database with term IDs, names and relationships
 
 go_obo <- "/nesi/nobackup/ga02470/annotation/go.obo"
@@ -1867,7 +1867,147 @@ for (nm in names(pathway_results)) {
 #ovary_B : no_results
 
 
-# 18. HEB dot plot along genome with tracks -------------------------------
+
+# 18. Annotate GO/KEGG csv results ----------------------------------------
+
+# Build gene name lookup table that maps gene IDs to preffered gene names using eggNOG emapper annotation file
+# prefix: lineage label prepended to gene IDs in pooled analyses (e.g. "axg")
+# NULL for per-lineage analyses where IDs are unprefixed
+build_gene_name_lookup <- function(emapper_file, prefix = NULL) {
+  # read eggnog annotations
+  df <- read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
+    # rename the first column to query
+    rename(query = `#query`) %>%
+    # select Preferred_name column
+    dplyr::select(query, Preferred_name) %>%
+    mutate(
+      # remove .t suffix for the geneIDs
+      gene = gsub("\\.t\\d+$", "", query),
+      # add Preffered_name or NA if it doesn't exist
+      gene_name = ifelse(Preferred_name == "-" | is.na(Preferred_name),
+                         NA_character_, Preferred_name)
+    ) %>%
+    # keep only gene ID and its name
+    dplyr::select(gene, gene_name) %>%
+    # remove duplicates
+    distinct() %>%
+    drop_na()
+  if (!is.null(prefix)) df <- df %>% mutate(gene = paste0(prefix, "|", gene))
+  df
+}
+
+
+gene_names_axg <- build_gene_name_lookup(
+  file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"))
+gene_names_axp <- build_gene_name_lookup(
+  file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"))
+gene_names_axi <- build_gene_name_lookup(
+  file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"))
+
+# Named list for fast dispatch by lineage prefix
+lineage_lookups <- list(
+  axg = gene_names_axg,
+  axp = gene_names_axp,
+  axi = gene_names_axi
+)
+
+
+# ── Annotation function ───────────────────────────────────────────────────────
+#
+# For each "/" separated gene ID in the geneID column:
+#   Pooled format "axg|chr01_A1-g1":
+#     splits on "|" → lineage + bare ID
+#     looks up Preferred_name in the correct lineage table
+#     returns "axg|Rdrp" (or "axg|chr01_A1-g1" if no name found)
+#   Per-lineage format "chr01_A1-g1" (no prefix):
+#     looks up in fallback_lookup (the lineage-specific table for that file)
+#     returns "Rdrp" (or "chr01_A1-g1" if no name found)
+
+annotate_gene_names <- function(df, fallback_lookup = NULL) {
+  df %>%
+    mutate(gene_names = map_chr(geneID, function(ids) {
+      genes  <- str_split(ids, "/")[[1]]
+      result <- map_chr(genes, function(g) {
+        if (str_detect(g, "\\|")) {
+          # pooled format — prefix present
+          parts   <- str_split_fixed(g, "\\|", 2)
+          lineage <- parts[1]
+          bare_id <- parts[2]
+          lookup  <- lineage_lookups[[lineage]]
+          if (!is.null(lookup)) {
+            nm <- lookup$gene_name[match(bare_id, lookup$gene)]
+            if (!is.na(nm)) return(paste0(lineage, "|", nm))
+          }
+          g   # fall back to original "lineage|geneID"
+        } else {
+          # per-lineage format — no prefix
+          if (!is.null(fallback_lookup)) {
+            nm <- fallback_lookup$gene_name[match(g, fallback_lookup$gene)]
+            if (!is.na(nm)) return(nm)
+          }
+          g   # fall back to original gene ID
+        }
+      })
+      paste(unique(result), collapse = "/")
+    }))
+}
+
+# Picks the correct fallback lookup for per-lineage files based on filename.
+# Pooled files return NULL — lineage is handled per-gene inside annotate_gene_names()
+pick_fallback_lookup <- function(filename) {
+  bn <- basename(filename)
+  if      (grepl("^axg", bn)) gene_names_axg
+  else if (grepl("^axp", bn)) gene_names_axp
+  else if (grepl("^axi", bn)) gene_names_axi
+  else                         NULL
+}
+
+
+# ── Annotate all GO/KEGG output directories ───────────────────────────────────
+
+dirs_to_annotate <- list(
+  go_per_lineage   = OUT_GO,           # clusterProfiler per-lineage
+  kegg_per_lineage = OUT_KEGG,         # KEGG per-lineage
+  go_pooled        = OUT_GO_POOLED,    # pooled lineages
+  go_lineage_pool  = OUT_GO_LINEAGE    # pooled tissue/dominance per lineage
+)
+
+for (dir_label in names(dirs_to_annotate)) {
+  dir_path  <- dirs_to_annotate[[dir_label]]
+  out_annot <- file.path(dir_path, "annotated")
+  dir.create(out_annot, showWarnings = FALSE, recursive = TRUE)
+  
+  csv_files <- list.files(dir_path, pattern = "_ORA.*\\.csv$",
+                          full.names = TRUE, recursive = FALSE)
+  
+  if (length(csv_files) == 0) {
+    cat(dir_label, "— no CSV files found, skipping\n")
+    next
+  }
+  
+  cat(dir_label, "—", length(csv_files), "files to annotate\n")
+  
+  for (f in csv_files) {
+    df <- read.csv(f, check.names = FALSE)
+    
+    if (!"geneID" %in% colnames(df)) {
+      cat("  Skipping (no geneID column):", basename(f), "\n")
+      next
+    }
+    
+    fallback <- pick_fallback_lookup(f)
+    df_annot <- annotate_gene_names(df, fallback_lookup = fallback)
+    
+    out_file <- file.path(out_annot, basename(f))
+    write.csv(df_annot, out_file, row.names = FALSE)
+    cat("  Annotated:", basename(f), "\n")
+  }
+}
+
+cat("\nDone — annotated CSVs in annotated/ subdirectory within each output dir\n")
+
+
+# 19. HEB dot plot along genome with tracks -------------------------------
 
 # Tracks: gene density, repeat density, telomere density (TTAGG)
 # Note: need to load sco, standardise_dominance(), deseq2 results objects, cleaned counts df
@@ -2285,7 +2425,7 @@ p_axi_PG_B <- plot_heb_with_tracks(axi_PG_B_plot, axi_B1_genes, axi_B1_repeats, 
 #ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_PG_B1.pdf"), p_axi_PG_B, width = 16, height = 14, dpi = 600)
 
 
-# 19. HEB smoothing along chromosomes ----------------------------------------
+# 20. HEB smoothing along chromosomes ----------------------------------------
 
 
 # Function to fit LOESS per chromosome with span derived from genes_per_fit
@@ -2401,7 +2541,7 @@ for (lin in lineages) {
 
 
 
-# 20. HEB with gene conversion track ---------------------------------------
+# 21. HEB with gene conversion track ---------------------------------------
 
 
 # Get coordinates of removed OGs
@@ -2723,7 +2863,44 @@ og_remove_coords %>%
     max_kb           = max(gene_length_kb)
   )
 
-# 998  36.6 Mb   0.431 kb min      30.3 kb median   220 kb max
+## 998  36.6 Mb   0.431 kb min      30.3 kb median   220 kb max
+
+
+# all OGs before phylo filter = kept + removed
+all_ogs <- c(common_ogs_vcf, og_remove)
+
+all_og_coords <- get_gc_coords(all_ogs, axg_A1_vcf_counts, "axg_A1", axg_A1_layout)
+
+all_og_coords %>%
+  mutate(gene_length_kb = (End - Start) / 1000) %>%
+  summarise(
+    n_genes         = n(),
+    total_length_kb = sum(gene_length_kb),
+    total_length_Mb = sum(gene_length_kb) / 1000
+  )
+
+# 7526  321 Mb
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
