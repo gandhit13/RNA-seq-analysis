@@ -867,13 +867,12 @@ ggsave(file.path("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2
 
 
 
-# AXX log2TPM plots - shared orthologs -------------------------------------------------------
+# AXX A1vA3 log2TPM plots -------------------------------------------------------------
 
 # AXX (AB, TA, WB) and AXP-MK all mapped to same AXX A1/A3 references
 # Use AXX-specific SCO table (separate from AXG/AXP/AXI SCO)
 
 OUT_AXX_PLOTS <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots"
-
 
 # 1. Load AXX SCO table 
 ogs_axx <- read_delim(
@@ -897,7 +896,7 @@ axp_A1_MK_ortho <- subset_ortho(axp_A1_MK_log2, ogs_axx, "axx_A1")
 axp_A3_MK_ortho <- subset_ortho(axp_A3_MK_log2, ogs_axx, "axx_A3")
 
 
-# 3. Common orthologs across all AXX populations
+# 3. Unique orthologs across AXX populations
 
 shared_axx <- Reduce(intersect, list(
   axx_A1_TA_ortho$Orthogroup, axx_A3_TA_ortho$Orthogroup,
@@ -915,7 +914,6 @@ axx_A1_WB_ortho <- axx_A1_WB_ortho %>% filter(Orthogroup %in% shared_axx)
 axx_A3_WB_ortho <- axx_A3_WB_ortho %>% filter(Orthogroup %in% shared_axx)
 axp_A1_MK_ortho <- axp_A1_MK_ortho %>% filter(Orthogroup %in% shared_axx)
 axp_A3_MK_ortho <- axp_A3_MK_ortho %>% filter(Orthogroup %in% shared_axx)
-
 
 # 4. Build long df 
 
@@ -1030,9 +1028,421 @@ ggsave(file.path(OUT_AXX_PLOTS, "eagleVCF_axx_ovary_A1vsA3.pdf"),
        plot_axx_ovary, width = 14, height = 7, device = cairo_pdf)
 
 
+# AXX A1vA2 log2TPM plots -------------------------------------------------------------
+
+# Load count matrices and clean col names
+
+tpm_axx_A1 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axx/a1_vs_a2/eagle", "axx_A1_eagle_gene_counts_tpm.txt"), "axx_A1")
+tpm_axx_A2 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axx/a1_vs_a2/eagle", "axx_A2_eagle_gene_counts_tpm.txt"), "axx_A2")
+tpm_axpMK_A1 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axp_mk_A1vA2", "axx_A1_eagle_gene_counts_tpm.txt"), "axpMK_A1")
+tpm_axpMK_A2 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axp_mk_A1vA2", "axx_A2_eagle_gene_counts_tpm.txt"), "axpMK_A2")
+
+tpm_axx_A1    <- clean_colnames(tpm_axx_A1)
+tpm_axx_A2    <- clean_colnames(tpm_axx_A2)
+tpm_axpMK_A1    <- clean_colnames(tpm_axpMK_A1)
+tpm_axpMK_A2    <- clean_colnames(tpm_axpMK_A2)
+
+# Define sample cols — A1 haplotype (from a1_vs_a2 eagle output)
+axx_A1_TA_L_12 <- grep("AXX-TA-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_TA_O_12 <- grep("AXX-TA-O", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_AB_L_12 <- grep("AXX-AB-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_AB_O_12 <- grep("AXX-AB-O", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_WB_L_12 <- grep("AXX-WB-L", colnames(tpm_axx_A1), value = TRUE)
+axx_A1_WB_O_12 <- grep("AXX-WB-O", colnames(tpm_axx_A1), value = TRUE)
+axp_A1_MK_L_12 <- grep("AXP-MK-L", colnames(tpm_axpMK_A1), value = TRUE)
+axp_A1_MK_O_12 <- grep("AXP-MK-O", colnames(tpm_axpMK_A1), value = TRUE)
+
+# Define sample cols — A2 haplotype
+axx_A2_TA_L_12 <- grep("AXX-TA-L", colnames(tpm_axx_A2), value = TRUE)
+axx_A2_TA_O_12 <- grep("AXX-TA-O", colnames(tpm_axx_A2), value = TRUE)
+axx_A2_AB_L_12 <- grep("AXX-AB-L", colnames(tpm_axx_A2), value = TRUE)
+axx_A2_AB_O_12 <- grep("AXX-AB-O", colnames(tpm_axx_A2), value = TRUE)
+axx_A2_WB_L_12 <- grep("AXX-WB-L", colnames(tpm_axx_A2), value = TRUE)
+axx_A2_WB_O_12 <- grep("AXX-WB-O", colnames(tpm_axx_A2), value = TRUE)
+axp_A2_MK_L_12 <- grep("AXP-MK-L", colnames(tpm_axpMK_A2), value = TRUE)
+axp_A2_MK_O_12 <- grep("AXP-MK-O", colnames(tpm_axpMK_A2), value = TRUE)
+
+# Filter genes with TPM > 1
+axx_A1_TA_filt_12 <- filter_genes(tpm_axx_A1,   axx_A1_TA_L_12, axx_A1_TA_O_12)
+axx_A1_AB_filt_12 <- filter_genes(tpm_axx_A1,   axx_A1_AB_L_12, axx_A1_AB_O_12)
+axx_A1_WB_filt_12 <- filter_genes(tpm_axx_A1,   axx_A1_WB_L_12, axx_A1_WB_O_12)
+axp_A1_MK_filt_12 <- filter_genes(tpm_axpMK_A1, axp_A1_MK_L_12, axp_A1_MK_O_12)
+axx_A2_TA_filt_12 <- filter_genes(tpm_axx_A2,   axx_A2_TA_L_12, axx_A2_TA_O_12)
+axx_A2_AB_filt_12 <- filter_genes(tpm_axx_A2,   axx_A2_AB_L_12, axx_A2_AB_O_12)
+axx_A2_WB_filt_12 <- filter_genes(tpm_axx_A2,   axx_A2_WB_L_12, axx_A2_WB_O_12)
+axp_A2_MK_filt_12 <- filter_genes(tpm_axpMK_A2, axp_A2_MK_L_12, axp_A2_MK_O_12)
+
+# Average TPM across replicates
+axx_A1_TA_avg_12 <- avg_tpm(axx_A1_TA_filt_12, axx_A1_TA_L_12, axx_A1_TA_O_12)
+axx_A1_AB_avg_12 <- avg_tpm(axx_A1_AB_filt_12, axx_A1_AB_L_12, axx_A1_AB_O_12)
+axx_A1_WB_avg_12 <- avg_tpm(axx_A1_WB_filt_12, axx_A1_WB_L_12, axx_A1_WB_O_12)
+axp_A1_MK_avg_12 <- avg_tpm(axp_A1_MK_filt_12, axp_A1_MK_L_12, axp_A1_MK_O_12)
+axx_A2_TA_avg_12 <- avg_tpm(axx_A2_TA_filt_12, axx_A2_TA_L_12, axx_A2_TA_O_12)
+axx_A2_AB_avg_12 <- avg_tpm(axx_A2_AB_filt_12, axx_A2_AB_L_12, axx_A2_AB_O_12)
+axx_A2_WB_avg_12 <- avg_tpm(axx_A2_WB_filt_12, axx_A2_WB_L_12, axx_A2_WB_O_12)
+axp_A2_MK_avg_12 <- avg_tpm(axp_A2_MK_filt_12, axp_A2_MK_L_12, axp_A2_MK_O_12)
+
+# Calculate log2(TPM+1)
+axx_A1_TA_log2_12 <- log2_avg(axx_A1_TA_avg_12)
+axx_A1_AB_log2_12 <- log2_avg(axx_A1_AB_avg_12)
+axx_A1_WB_log2_12 <- log2_avg(axx_A1_WB_avg_12)
+axp_A1_MK_log2_12 <- log2_avg(axp_A1_MK_avg_12)
+axx_A2_TA_log2_12 <- log2_avg(axx_A2_TA_avg_12)
+axx_A2_AB_log2_12 <- log2_avg(axx_A2_AB_avg_12)
+axx_A2_WB_log2_12 <- log2_avg(axx_A2_WB_avg_12)
+axp_A2_MK_log2_12 <- log2_avg(axp_A2_MK_avg_12)
+
+# 2. Subset to orthologs
+axx_A1_TA_ortho_12 <- subset_ortho(axx_A1_TA_log2_12, ogs_axx, "axx_A1")
+axx_A2_TA_ortho_12 <- subset_ortho(axx_A2_TA_log2_12, ogs_axx, "axx_A2")
+axx_A1_AB_ortho_12 <- subset_ortho(axx_A1_AB_log2_12, ogs_axx, "axx_A1")
+axx_A2_AB_ortho_12 <- subset_ortho(axx_A2_AB_log2_12, ogs_axx, "axx_A2")
+axx_A1_WB_ortho_12 <- subset_ortho(axx_A1_WB_log2_12, ogs_axx, "axx_A1")
+axx_A2_WB_ortho_12 <- subset_ortho(axx_A2_WB_log2_12, ogs_axx, "axx_A2")
+axp_A1_MK_ortho_12 <- subset_ortho(axp_A1_MK_log2_12, ogs_axx, "axx_A1")
+axp_A2_MK_ortho_12 <- subset_ortho(axp_A2_MK_log2_12, ogs_axx, "axx_A2")
+
+
+# 3. Common orthologs across all populations
+shared_axx_12 <- Reduce(intersect, list(
+  axx_A1_TA_ortho_12$Orthogroup, axx_A2_TA_ortho_12$Orthogroup,
+  axx_A1_AB_ortho_12$Orthogroup, axx_A2_AB_ortho_12$Orthogroup,
+  axx_A1_WB_ortho_12$Orthogroup, axx_A2_WB_ortho_12$Orthogroup,
+  axp_A1_MK_ortho_12$Orthogroup, axp_A2_MK_ortho_12$Orthogroup
+))
+cat("Common orthologs AXX A1vA2 + AXP-MK:", length(shared_axx_12), "\n") #1872
+
+axx_A1_TA_ortho_12 <- axx_A1_TA_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axx_A2_TA_ortho_12 <- axx_A2_TA_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axx_A1_AB_ortho_12 <- axx_A1_AB_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axx_A2_AB_ortho_12 <- axx_A2_AB_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axx_A1_WB_ortho_12 <- axx_A1_WB_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axx_A2_WB_ortho_12 <- axx_A2_WB_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axp_A1_MK_ortho_12 <- axp_A1_MK_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+axp_A2_MK_ortho_12 <- axp_A2_MK_ortho_12 %>% filter(Orthogroup %in% shared_axx_12)
+
+
+# 4. Build long df
+axx_long_12 <- bind_rows(
+  to_long(axx_A1_AB_ortho_12, "AXX_AB", "A1"),
+  to_long(axx_A2_AB_ortho_12, "AXX_AB", "A2"),
+  to_long(axx_A1_TA_ortho_12, "AXX_TA", "A1"),
+  to_long(axx_A2_TA_ortho_12, "AXX_TA", "A2"),
+  to_long(axx_A1_WB_ortho_12, "AXX_WB", "A1"),
+  to_long(axx_A2_WB_ortho_12, "AXX_WB", "A2"),
+  to_long(axp_A1_MK_ortho_12, "AXP_MK", "A1"),
+  to_long(axp_A2_MK_ortho_12, "AXP_MK", "A2")
+) %>%
+  mutate(group = factor(group, levels = c(
+    "AXX_AB_A1", "AXX_AB_A2",
+    "AXX_TA_A1", "AXX_TA_A2",
+    "AXX_WB_A1", "AXX_WB_A2",
+    "AXP_MK_A1", "AXP_MK_A2"
+  )))
+
+
+# 5. Comparisons and colours
+comparisons_axx_12 <- list(
+  c("AXX_AB_A1", "AXX_AB_A2"),
+  c("AXX_TA_A1", "AXX_TA_A2"),
+  c("AXX_WB_A1", "AXX_WB_A2"),
+  c("AXP_MK_A1", "AXP_MK_A2")
+)
+
+hap_colours_axx_12 <- c(
+  "AXX_AB_A1" = "#009E73", "AXX_AB_A2" = "#E69F00",
+  "AXX_TA_A1" = "#009E73", "AXX_TA_A2" = "#E69F00",
+  "AXX_WB_A1" = "#009E73", "AXX_WB_A2" = "#E69F00",
+  "AXP_MK_A1" = "#009E73", "AXP_MK_A2" = "#E69F00"
+)
+
+
+# 6. Wilcoxon stats
+stats_axx_12 <- axx_long_12 %>%
+  group_by(tissue, lineage) %>%
+  group_modify(~{
+    wt <- wilcox_test(.x, log2TPM ~ subgenome, exact = FALSE)
+    ef <- wilcox_effsize(.x, log2TPM ~ subgenome)
+    bind_cols(wt, ef %>% select(effsize, magnitude))
+  }) %>%
+  ungroup() %>%
+  group_by(tissue) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup() %>%
+  mutate(label = paste0("Padj=", formatC(p_adj, format = "e", digits = 2),
+                        "\nr=", round(effsize, 2)))
+
+print(stats_axx_12)
+
+
+# 7. Plot
+make_axx_12_plot <- function(tissue_val) {
+  dat          <- axx_long_12 %>% filter(tissue == tissue_val)
+  stats_tissue <- stats_axx_12 %>%
+    filter(tissue == tissue_val) %>%
+    mutate(lineage = factor(lineage,
+                            levels = c("AXX_AB", "AXX_TA", "AXX_WB", "AXP_MK"))) %>%
+    arrange(lineage)
+  y_max       <- max(dat$log2TPM, na.rm = TRUE)
+  y_positions <- rep(y_max + 2, length(comparisons_axx_12))
+  
+  ggbetweenstats(
+    data                 = dat,
+    x                    = group,
+    y                    = log2TPM,
+    type                 = "nonparametric",
+    p.adjust.method      = "BH",
+    pairwise.comparisons = FALSE,
+    pairwise.display     = "none",
+    bf.message           = FALSE,
+    results.subtitle     = FALSE,
+    caption              = NULL,
+    xlab                 = NULL,
+    ylab                 = "log2(TPM+1)",
+    title                = paste("AXX - A1 vs A2 (common orthologs) -", tissue_val),
+    ggtheme              = theme_classic(base_size = 12)
+  ) +
+    scale_color_manual(values = hap_colours_axx_12,
+                       aesthetics = c("colour", "fill")) +
+    geom_signif(
+      comparisons      = comparisons_axx_12,
+      annotations      = stats_tissue$label,
+      y_position       = y_positions,
+      map_signif_level = FALSE,
+      tip_length       = 0.02,
+      textsize         = 2.5
+    ) +
+    coord_cartesian(ylim = c(0, y_max + 6))
+}
+
+plot_axx_12_leg   <- make_axx_12_plot("Leg")
+plot_axx_12_ovary <- make_axx_12_plot("Ovary")
+
+plot_axx_12_leg
+plot_axx_12_ovary
+
+ggsave(file.path(OUT_AXX_PLOTS, "eagleVCF_axx_leg_A1vsA2.pdf"),
+       plot_axx_12_leg,   width = 14, height = 7, device = cairo_pdf)
+ggsave(file.path(OUT_AXX_PLOTS, "eagleVCF_axx_ovary_A1vsA2.pdf"),
+       plot_axx_12_ovary, width = 14, height = 7, device = cairo_pdf)
 
 
 
+# AXX A2vA3 log2TPM plots -----------------------------------------------------
+
+# Load count matrices from a2_vs_a3 eagle output
+tpm_axx_A2_23   <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axx/a2_vs_a3/eagle",
+                                      "axx_A2_eagle_gene_counts_tpm.txt"), "axx_A2")
+tpm_axx_A3_23   <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axx/a2_vs_a3/eagle",
+                                      "axx_A3_eagle_gene_counts_tpm.txt"), "axx_A3")
+tpm_axpMK_A2_23 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axp_mk_A2vA3",
+                                      "axx_A2_eagle_gene_counts_tpm.txt"), "axpMK_A2")
+tpm_axpMK_A3_23 <- load_tpm(file.path("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/axp_mk_A2vA3",
+                                      "axx_A3_eagle_gene_counts_tpm.txt"), "axpMK_A3")
+
+tpm_axx_A2_23   <- clean_colnames(tpm_axx_A2_23)
+tpm_axx_A3_23   <- clean_colnames(tpm_axx_A3_23)
+tpm_axpMK_A2_23 <- clean_colnames(tpm_axpMK_A2_23)
+tpm_axpMK_A3_23 <- clean_colnames(tpm_axpMK_A3_23)
+
+# Fix malformed column names — strip BAM suffix left by clean_colnames
+colnames(tpm_axx_A2_23) <- gsub("-A2-ref-ref-bam$", "", colnames(tpm_axx_A2_23))
+colnames(tpm_axx_A3_23) <- gsub("-A3-ref-ref-bam$", "", colnames(tpm_axx_A3_23))
+cat("Remaining ref-bam cols A2:", sum(grepl("ref-bam", colnames(tpm_axx_A2_23))), "\n")
+cat("Remaining ref-bam cols A3:", sum(grepl("ref-bam", colnames(tpm_axx_A3_23))), "\n")
+
+# Define sample cols — A2 and A3 share same sample names so define once
+axx_TA_L_23 <- grep("^AXX-TA-L", colnames(tpm_axx_A2_23),   value = TRUE)
+axx_TA_O_23 <- grep("^AXX-TA-O", colnames(tpm_axx_A2_23),   value = TRUE)
+axx_AB_L_23 <- grep("^AXX-AB-L", colnames(tpm_axx_A2_23),   value = TRUE)
+axx_AB_O_23 <- grep("^AXX-AB-O", colnames(tpm_axx_A2_23),   value = TRUE)
+axx_WB_L_23 <- grep("^AXX-WB-L", colnames(tpm_axx_A2_23),   value = TRUE)
+axx_WB_O_23 <- grep("^AXX-WB-O", colnames(tpm_axx_A2_23),   value = TRUE)
+axp_MK_L_23 <- grep("^AXP-MK-L", colnames(tpm_axpMK_A2_23), value = TRUE)
+axp_MK_O_23 <- grep("^AXP-MK-O", colnames(tpm_axpMK_A2_23), value = TRUE)
+
+cat("TA legs:",  axx_TA_L_23, "\n")
+cat("TA ovary:", axx_TA_O_23, "\n")
+cat("AB legs:",  axx_AB_L_23, "\n")
+cat("AB ovary:", axx_AB_O_23, "\n")
+cat("WB legs:",  axx_WB_L_23, "\n")
+cat("WB ovary:", axx_WB_O_23, "\n")
+cat("MK legs:",  axp_MK_L_23, "\n")
+cat("MK ovary:", axp_MK_O_23, "\n")
+
+
+# Filter genes with TPM > 1
+axx_A2_TA_filt_23 <- filter_genes(tpm_axx_A2_23,   axx_TA_L_23, axx_TA_O_23)
+axx_A2_AB_filt_23 <- filter_genes(tpm_axx_A2_23,   axx_AB_L_23, axx_AB_O_23)
+axx_A2_WB_filt_23 <- filter_genes(tpm_axx_A2_23,   axx_WB_L_23, axx_WB_O_23)
+axp_A2_MK_filt_23 <- filter_genes(tpm_axpMK_A2_23, axp_MK_L_23, axp_MK_O_23)
+axx_A3_TA_filt_23 <- filter_genes(tpm_axx_A3_23,   axx_TA_L_23, axx_TA_O_23)
+axx_A3_AB_filt_23 <- filter_genes(tpm_axx_A3_23,   axx_AB_L_23, axx_AB_O_23)
+axx_A3_WB_filt_23 <- filter_genes(tpm_axx_A3_23,   axx_WB_L_23, axx_WB_O_23)
+axp_A3_MK_filt_23 <- filter_genes(tpm_axpMK_A3_23, axp_MK_L_23, axp_MK_O_23)
+
+
+# Average TPM across replicates
+axx_A2_TA_avg_23 <- avg_tpm(axx_A2_TA_filt_23, axx_TA_L_23, axx_TA_O_23)
+axx_A2_AB_avg_23 <- avg_tpm(axx_A2_AB_filt_23, axx_AB_L_23, axx_AB_O_23)
+axx_A2_WB_avg_23 <- avg_tpm(axx_A2_WB_filt_23, axx_WB_L_23, axx_WB_O_23)
+axp_A2_MK_avg_23 <- avg_tpm(axp_A2_MK_filt_23, axp_MK_L_23, axp_MK_O_23)
+axx_A3_TA_avg_23 <- avg_tpm(axx_A3_TA_filt_23, axx_TA_L_23, axx_TA_O_23)
+axx_A3_AB_avg_23 <- avg_tpm(axx_A3_AB_filt_23, axx_AB_L_23, axx_AB_O_23)
+axx_A3_WB_avg_23 <- avg_tpm(axx_A3_WB_filt_23, axx_WB_L_23, axx_WB_O_23)
+axp_A3_MK_avg_23 <- avg_tpm(axp_A3_MK_filt_23, axp_MK_L_23, axp_MK_O_23)
+
+
+# Calculate log2(TPM+1)
+axx_A2_TA_log2_23 <- log2_avg(axx_A2_TA_avg_23)
+axx_A2_AB_log2_23 <- log2_avg(axx_A2_AB_avg_23)
+axx_A2_WB_log2_23 <- log2_avg(axx_A2_WB_avg_23)
+axp_A2_MK_log2_23 <- log2_avg(axp_A2_MK_avg_23)
+axx_A3_TA_log2_23 <- log2_avg(axx_A3_TA_avg_23)
+axx_A3_AB_log2_23 <- log2_avg(axx_A3_AB_avg_23)
+axx_A3_WB_log2_23 <- log2_avg(axx_A3_WB_avg_23)
+axp_A3_MK_log2_23 <- log2_avg(axp_A3_MK_avg_23)
+
+
+# 2. Subset to orthologs
+axx_A2_TA_ortho_23 <- subset_ortho(axx_A2_TA_log2_23, ogs_axx, "axx_A2")
+axx_A3_TA_ortho_23 <- subset_ortho(axx_A3_TA_log2_23, ogs_axx, "axx_A3")
+axx_A2_AB_ortho_23 <- subset_ortho(axx_A2_AB_log2_23, ogs_axx, "axx_A2")
+axx_A3_AB_ortho_23 <- subset_ortho(axx_A3_AB_log2_23, ogs_axx, "axx_A3")
+axx_A2_WB_ortho_23 <- subset_ortho(axx_A2_WB_log2_23, ogs_axx, "axx_A2")
+axx_A3_WB_ortho_23 <- subset_ortho(axx_A3_WB_log2_23, ogs_axx, "axx_A3")
+axp_A2_MK_ortho_23 <- subset_ortho(axp_A2_MK_log2_23, ogs_axx, "axx_A2")
+axp_A3_MK_ortho_23 <- subset_ortho(axp_A3_MK_log2_23, ogs_axx, "axx_A3")
+
+
+# 3. Common orthologs — intersect within each population first, then across
+shared_AB_23 <- intersect(axx_A2_AB_ortho_23$Orthogroup, axx_A3_AB_ortho_23$Orthogroup)
+shared_TA_23 <- intersect(axx_A2_TA_ortho_23$Orthogroup, axx_A3_TA_ortho_23$Orthogroup)
+shared_WB_23 <- intersect(axx_A2_WB_ortho_23$Orthogroup, axx_A3_WB_ortho_23$Orthogroup)
+shared_MK_23 <- intersect(axp_A2_MK_ortho_23$Orthogroup, axp_A3_MK_ortho_23$Orthogroup)
+
+cat("Shared within AB:", length(shared_AB_23), "\n")
+cat("Shared within TA:", length(shared_TA_23), "\n")
+cat("Shared within WB:", length(shared_WB_23), "\n")
+cat("Shared within MK:", length(shared_MK_23), "\n")
+
+shared_axx_23 <- Reduce(intersect, list(shared_AB_23, shared_TA_23,
+                                        shared_WB_23, shared_MK_23))
+cat("Common orthologs AXX A2vA3 + AXP-MK:", length(shared_axx_23), "\n") #2173
+
+axx_A2_TA_ortho_23 <- axx_A2_TA_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axx_A3_TA_ortho_23 <- axx_A3_TA_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axx_A2_AB_ortho_23 <- axx_A2_AB_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axx_A3_AB_ortho_23 <- axx_A3_AB_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axx_A2_WB_ortho_23 <- axx_A2_WB_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axx_A3_WB_ortho_23 <- axx_A3_WB_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axp_A2_MK_ortho_23 <- axp_A2_MK_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+axp_A3_MK_ortho_23 <- axp_A3_MK_ortho_23 %>% filter(Orthogroup %in% shared_axx_23)
+
+
+# 4. Build long df
+axx_long_23 <- bind_rows(
+  to_long(axx_A2_AB_ortho_23, "AXX_AB", "A2"),
+  to_long(axx_A3_AB_ortho_23, "AXX_AB", "A3"),
+  to_long(axx_A2_TA_ortho_23, "AXX_TA", "A2"),
+  to_long(axx_A3_TA_ortho_23, "AXX_TA", "A3"),
+  to_long(axx_A2_WB_ortho_23, "AXX_WB", "A2"),
+  to_long(axx_A3_WB_ortho_23, "AXX_WB", "A3"),
+  to_long(axp_A2_MK_ortho_23, "AXP_MK", "A2"),
+  to_long(axp_A3_MK_ortho_23, "AXP_MK", "A3")
+) %>%
+  mutate(group = factor(group, levels = c(
+    "AXX_AB_A2", "AXX_AB_A3",
+    "AXX_TA_A2", "AXX_TA_A3",
+    "AXX_WB_A2", "AXX_WB_A3",
+    "AXP_MK_A2", "AXP_MK_A3"
+  )))
+
+
+# 5. Comparisons and colours
+comparisons_axx_23 <- list(
+  c("AXX_AB_A2", "AXX_AB_A3"),
+  c("AXX_TA_A2", "AXX_TA_A3"),
+  c("AXX_WB_A2", "AXX_WB_A3"),
+  c("AXP_MK_A2", "AXP_MK_A3")
+)
+
+hap_colours_axx_23 <- c(
+  "AXX_AB_A2" = "#009E73", "AXX_AB_A3" = "#E69F00",
+  "AXX_TA_A2" = "#009E73", "AXX_TA_A3" = "#E69F00",
+  "AXX_WB_A2" = "#009E73", "AXX_WB_A3" = "#E69F00",
+  "AXP_MK_A2" = "#009E73", "AXP_MK_A3" = "#E69F00"
+)
+
+
+# 6. Wilcoxon stats
+stats_axx_23 <- axx_long_23 %>%
+  group_by(tissue, lineage) %>%
+  group_modify(~{
+    wt <- wilcox_test(.x, log2TPM ~ subgenome, exact = FALSE)
+    ef <- wilcox_effsize(.x, log2TPM ~ subgenome)
+    bind_cols(wt, ef %>% select(effsize, magnitude))
+  }) %>%
+  ungroup() %>%
+  group_by(tissue) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup() %>%
+  mutate(label = paste0("Padj=", formatC(p_adj, format = "e", digits = 2),
+                        "\nr=", round(effsize, 2)))
+
+print(stats_axx_23)
+
+
+# 7. Plot
+make_axx_23_plot <- function(tissue_val) {
+  dat          <- axx_long_23 %>% filter(tissue == tissue_val)
+  stats_tissue <- stats_axx_23 %>%
+    filter(tissue == tissue_val) %>%
+    mutate(lineage = factor(lineage,
+                            levels = c("AXX_AB", "AXX_TA", "AXX_WB", "AXP_MK"))) %>%
+    arrange(lineage)
+  y_max       <- max(dat$log2TPM, na.rm = TRUE)
+  y_positions <- rep(y_max + 2, length(comparisons_axx_23))
+  
+  ggbetweenstats(
+    data                 = dat,
+    x                    = group,
+    y                    = log2TPM,
+    type                 = "nonparametric",
+    p.adjust.method      = "BH",
+    pairwise.comparisons = FALSE,
+    pairwise.display     = "none",
+    bf.message           = FALSE,
+    results.subtitle     = FALSE,
+    caption              = NULL,
+    xlab                 = NULL,
+    ylab                 = "log2(TPM+1)",
+    title                = paste("AXX - A2 vs A3 (common orthologs) -", tissue_val),
+    ggtheme              = theme_classic(base_size = 12)
+  ) +
+    scale_color_manual(values = hap_colours_axx_23,
+                       aesthetics = c("colour", "fill")) +
+    geom_signif(
+      comparisons      = comparisons_axx_23,
+      annotations      = stats_tissue$label,
+      y_position       = y_positions,
+      map_signif_level = FALSE,
+      tip_length       = 0.02,
+      textsize         = 2.5
+    ) +
+    coord_cartesian(ylim = c(0, y_max + 6))
+}
+
+plot_axx_23_leg   <- make_axx_23_plot("Leg")
+plot_axx_23_ovary <- make_axx_23_plot("Ovary")
+
+plot_axx_23_leg
+plot_axx_23_ovary
+
+ggsave(file.path(OUT_AXX_PLOTS, "eagleVCF_axx_leg_A2vsA3.pdf"),
+       plot_axx_23_leg,   width = 14, height = 7, device = cairo_pdf)
+ggsave(file.path(OUT_AXX_PLOTS, "eagleVCF_axx_ovary_A2vsA3.pdf"),
+       plot_axx_23_ovary, width = 14, height = 7, device = cairo_pdf)
 
 
 

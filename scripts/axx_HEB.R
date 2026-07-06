@@ -18,7 +18,7 @@ setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC")
 
 # Output directories
 OUT_QC      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/axx_deseq2_eagleVCF/qc_plots"
-OUT_DESEQ2  <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/axx_deseq2_eagleVCF/"
+OUT_DESEQ2  <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/axx_deseq2_eagleVCF"
 OUT_PCA     <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/axx_deseq2_eagleVCF/pca_plots"
 
 for (d in c(OUT_QC, OUT_DESEQ2, OUT_PCA)) {
@@ -149,6 +149,13 @@ common_ogs_axx <- Reduce(intersect, list(
 ))
 cat("Common OGs across AXX pops + AXP-MK:", length(common_ogs_axx), "\n") #10,667
 
+
+# Filter to common orthologs
+filter_common <- function(df, ogs) {
+  df %>% filter(Orthogroup %in% ogs) %>%
+    arrange(match(Orthogroup, ogs))
+}
+
 # filter all to common set
 axx_A1_AB_sco <- filter_common(axx_A1_AB_sco, common_ogs_axx)
 axx_A3_AB_sco <- filter_common(axx_A3_AB_sco, common_ogs_axx)
@@ -163,7 +170,7 @@ axpMK_A3_sco  <- filter_common(axpMK_A3_sco,  common_ogs_axx)
 sapply(list(axx_A1_AB_sco, axx_A3_AB_sco,
             axx_A1_TA_sco, axx_A3_TA_sco,
             axx_A1_WB_sco, axx_A3_WB_sco,
-            axpMK_A1_sco,  axpMK_A3_sco), nrow)
+            axpMK_A1_sco,  axpMK_A3_sco), nrow) #10,667
 
 
 
@@ -473,6 +480,268 @@ p_axpMK_ovary  <- plot_volcano_padj(axpMK_vcf_ovary,  "AXP-MK ovary")
 
 ggsave(file.path(OUT_DESEQ2, "volcano_axx_axpMK.pdf"),
        width = 20, height = 10, device = cairo_pdf)
+
+
+# 12. GO for significant genes (A1 vs A3) --------------------------------
+
+# Load DESeq2 results
+axx_AB_vcf_legs  <- readRDS(file.path(OUT_DESEQ2, "axx_AB_vcf_legs_full.rds"))
+axx_AB_vcf_ovary <- readRDS(file.path(OUT_DESEQ2, "axx_AB_vcf_ovary_full.rds"))
+axx_TA_vcf_legs  <- readRDS(file.path(OUT_DESEQ2, "axx_TA_vcf_legs_full.rds"))
+axx_TA_vcf_ovary <- readRDS(file.path(OUT_DESEQ2, "axx_TA_vcf_ovary_full.rds"))
+axx_WB_vcf_legs  <- readRDS(file.path(OUT_DESEQ2, "axx_WB_vcf_legs_full.rds"))
+axx_WB_vcf_ovary <- readRDS(file.path(OUT_DESEQ2, "axx_WB_vcf_ovary_full.rds"))
+axpMK_vcf_legs   <- readRDS(file.path(OUT_DESEQ2, "axpMK_vcf_legs_full.rds"))
+axpMK_vcf_ovary  <- readRDS(file.path(OUT_DESEQ2, "axpMK_vcf_ovary_full.rds"))
+
+
+# AXX term2gene table 
+
+go_obo <- "/nesi/nobackup/ga02470/annotation/go.obo"
+if (!file.exists(go_obo)) download.file("https://purl.obolibrary.org/obo/go.obo", go_obo)
+
+ontology <- get_ontology(file = go_obo, propagate_relationships = "is_a",
+                         extract_tags = "everything", merge_equivalent_terms = TRUE)
+
+EGGNOG_DIR <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/eggnog_whole_genomes"
+
+build_go_tables <- function(emapper_file) {
+  eggnog <- read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
+    rename(query = `#query`) %>%
+    dplyr::select(query, GOs) %>%
+    dplyr::filter(GOs != "-") %>%
+    separate_rows(GOs, sep = ",") %>%
+    mutate(gene = gsub("\\.t\\d+$", "", query)) %>%
+    dplyr::select(term = GOs, gene) %>% distinct() %>% drop_na()
+  term2name <- eggnog %>%
+    mutate(name = ontology$name[term]) %>%
+    dplyr::select(term, name) %>% distinct() %>% drop_na() %>%
+    filter(!grepl("obsolete", name))
+  list(term2gene = eggnog %>% filter(term %in% term2name$term), term2name = term2name)
+}
+
+go_axx <- build_go_tables(file.path(EGGNOG_DIR, "axx_annevo_gemoma_combined.emapper.annotations"))
+
+
+# Gene-level dominance sets (per population x tissue) 
+
+get_dom_genes <- function(deseq2_obj, dominance_label, sco_col) {
+  # From the results table, extract the OG ids associated with the dominance category
+  ogs <- deseq2_obj$res_df %>% filter(dominance == dominance_label) %>% pull(Orthogroup)
+  # Extract orthogroups from SCO and its associated gene ID
+  sco %>% filter(Orthogroup %in% ogs) %>% pull(all_of(sco_col)) %>% na.omit() %>% gsub("\\.t\\d+$", "", .)
+}
+
+axx_AB_legs_A1_genes  <- get_dom_genes(axx_AB_vcf_legs,  "A1_dominant", "axx_A1")
+axx_AB_legs_A3_genes  <- get_dom_genes(axx_AB_vcf_legs,  "A3_dominant", "axx_A3")
+axx_AB_ovary_A1_genes <- get_dom_genes(axx_AB_vcf_ovary, "A1_dominant", "axx_A1")
+axx_AB_ovary_A3_genes <- get_dom_genes(axx_AB_vcf_ovary, "A3_dominant", "axx_A3")
+
+axx_TA_legs_A1_genes  <- get_dom_genes(axx_TA_vcf_legs,  "A1_dominant", "axx_A1")
+axx_TA_legs_A3_genes  <- get_dom_genes(axx_TA_vcf_legs,  "A3_dominant", "axx_A3")
+axx_TA_ovary_A1_genes <- get_dom_genes(axx_TA_vcf_ovary, "A1_dominant", "axx_A1")
+axx_TA_ovary_A3_genes <- get_dom_genes(axx_TA_vcf_ovary, "A3_dominant", "axx_A3")
+
+axx_WB_legs_A1_genes  <- get_dom_genes(axx_WB_vcf_legs,  "A1_dominant", "axx_A1")
+axx_WB_legs_A3_genes  <- get_dom_genes(axx_WB_vcf_legs,  "A3_dominant", "axx_A3")
+axx_WB_ovary_A1_genes <- get_dom_genes(axx_WB_vcf_ovary, "A1_dominant", "axx_A1")
+axx_WB_ovary_A3_genes <- get_dom_genes(axx_WB_vcf_ovary, "A3_dominant", "axx_A3")
+
+axpMK_legs_A1_genes  <- get_dom_genes(axpMK_vcf_legs,  "A1_dominant", "axx_A1")
+axpMK_legs_A3_genes  <- get_dom_genes(axpMK_vcf_legs,  "A3_dominant", "axx_A3")
+axpMK_ovary_A1_genes <- get_dom_genes(axpMK_vcf_ovary, "A1_dominant", "axx_A1")
+axpMK_ovary_A3_genes <- get_dom_genes(axpMK_vcf_ovary, "A3_dominant", "axx_A3")
+
+cat("Gene set sizes:\n")
+cat("AXX-AB legs A1:",  length(axx_AB_legs_A1_genes),  "A3:", length(axx_AB_legs_A3_genes),  "\n")
+cat("AXX-AB ovary A1:", length(axx_AB_ovary_A1_genes), "A3:", length(axx_AB_ovary_A3_genes), "\n")
+cat("AXX-TA legs A1:",  length(axx_TA_legs_A1_genes),  "A3:", length(axx_TA_legs_A3_genes),  "\n")
+cat("AXX-TA ovary A1:", length(axx_TA_ovary_A1_genes), "A3:", length(axx_TA_ovary_A3_genes), "\n")
+cat("AXX-WB legs A1:",  length(axx_WB_legs_A1_genes),  "A3:", length(axx_WB_legs_A3_genes),  "\n")
+cat("AXX-WB ovary A1:", length(axx_WB_ovary_A1_genes), "A3:", length(axx_WB_ovary_A3_genes), "\n")
+cat("AXP-MK legs A1:",  length(axpMK_legs_A1_genes),   "A3:", length(axpMK_legs_A3_genes),   "\n")
+cat("AXP-MK ovary A1:", length(axpMK_ovary_A1_genes),  "A3:", length(axpMK_ovary_A3_genes),  "\n")
+
+
+# Background genes containing all tested OGs (10,667 ogs)
+
+background_genes_axx_A1 <- sco %>% filter(Orthogroup %in% common_ogs_axx) %>%
+  pull(axx_A1) %>% na.omit() %>% gsub("\\.t\\d+$", "", .)
+background_genes_axx_A3 <- sco %>% filter(Orthogroup %in% common_ogs_axx) %>%
+  pull(axx_A3) %>% na.omit() %>% gsub("\\.t\\d+$", "", .)
+
+cat("Background A1:", length(background_genes_axx_A1),
+    " | A3:", length(background_genes_axx_A3), "\n")
+
+
+# ── Shared ORA runner (dotplot logic identical across all 3 tiers) ──────────
+
+run_ora_general <- function(genes, background, term2gene, term2name, label, out_dir,
+                            top_n = 30, width = 12, height = 10, min_genes = 10) {
+  cat("Running ORA:", label, "- n genes:", length(genes), "\n")
+  if (length(genes) < min_genes) { cat("  Skipping - too few genes\n"); return(NULL) }
+  
+  enrich <- enricher(gene = genes, universe = background,
+                     TERM2GENE = term2gene, TERM2NAME = term2name,
+                     pvalueCutoff = 0.05, qvalueCutoff = 0.2, pAdjustMethod = "BH",
+                     minGSSize = 10, maxGSSize = 200)
+  
+  if (is.null(enrich) || nrow(enrich@result) == 0) { cat("  No enrichment results\n"); return(NULL) }
+  
+  write.csv(enrich@result, file.path(out_dir, paste0(label, "_GO_ORA.csv")), row.names = FALSE)
+  n_sig <- sum(enrich@result$p.adjust <= 0.05)
+  cat("  Significant terms:", n_sig, "\n")
+  
+  if (n_sig > 0) {
+    enrich_filt <- enrich
+    enrich_filt@result <- enrich_filt@result %>% filter(p.adjust <= 0.05, Count >= 10)
+    if (nrow(enrich_filt@result) > 0) {
+      p <- dotplot(enrich_filt, x = "GeneRatio", color = "p.adjust", orderBy = "x",
+                   showCategory = top_n, font.size = 9) +
+        ggtitle(paste("GO -", gsub("_", " ", label))) +
+        theme(axis.text.y = element_text(size = 8), plot.margin = margin(10, 20, 10, 10))
+      ggsave(file.path(out_dir, paste0(label, "_GO_dotplot.pdf")), p, width = width, height = height)
+    } else cat("  No terms with Count >= 10 foreground genes\n")
+  } else cat("  No significant terms after BH correction\n")
+  
+  enrich
+}
+
+
+# (1) Per population x tissue x dominance 
+
+OUT_GO_AXX <- file.path(OUT_DESEQ2, "GO_analysis", "clusterProfiler")
+dir.create(OUT_GO_AXX, showWarnings = FALSE, recursive = TRUE)
+
+run_ora_general <- function(genes, background, term2gene, term2name, label, out_dir,
+                            top_n = 30, width = 12, height = 10, min_genes = 10) {
+  cat("Running ORA:", label, "- n genes:", length(genes), "\n")
+  if (length(genes) < min_genes) { cat("  Skipping - too few genes\n"); return(NULL) }
+  
+  enrich <- enricher(gene = genes, universe = background,
+                     TERM2GENE = term2gene, TERM2NAME = term2name,
+                     pvalueCutoff = 0.05, qvalueCutoff = 0.2, pAdjustMethod = "BH",
+                     minGSSize = 10, maxGSSize = 200)
+  
+  if (is.null(enrich) || nrow(enrich@result) == 0) { cat("No enrichment results\n"); return(NULL) }
+  
+  write.csv(enrich@result, file.path(out_dir, paste0(label, "_GO_ORA.csv")), row.names = FALSE)
+  n_sig <- sum(enrich@result$p.adjust <= 0.05)
+  cat("  Significant terms:", n_sig, "\n")
+  
+  if (n_sig > 0) {
+    enrich_filt <- enrich
+    enrich_filt@result <- enrich_filt@result %>% filter(p.adjust <= 0.05, Count >= 10)
+    if (nrow(enrich_filt@result) > 0) {
+      p <- dotplot(enrich_filt, x = "GeneRatio", color = "p.adjust", orderBy = "x",
+                   showCategory = top_n, font.size = 9) +
+        ggtitle(paste("GO -", gsub("_", " ", label))) +
+        theme(axis.text.y = element_text(size = 8), plot.margin = margin(10, 20, 10, 10))
+      ggsave(file.path(out_dir, paste0(label, "_GO_dotplot.pdf")), p, width = width, height = height)
+    } else cat("  No terms with Count >= 10 foreground genes\n")
+  } else cat("  No significant terms after BH correction\n")
+  
+  enrich
+}
+
+
+go_axx_results <- list(
+  AXX_AB_legs_A1  = run_ora_general(axx_AB_legs_A1_genes,  background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_AB_legs_A1_dominant",  OUT_GO_AXX),
+  AXX_AB_legs_A3  = run_ora_general(axx_AB_legs_A3_genes,  background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_AB_legs_A3_dominant",  OUT_GO_AXX),
+  AXX_AB_ovary_A1 = run_ora_general(axx_AB_ovary_A1_genes, background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_AB_ovary_A1_dominant", OUT_GO_AXX),
+  AXX_AB_ovary_A3 = run_ora_general(axx_AB_ovary_A3_genes, background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_AB_ovary_A3_dominant", OUT_GO_AXX),
+  
+  AXX_TA_legs_A1  = run_ora_general(axx_TA_legs_A1_genes,  background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_TA_legs_A1_dominant",  OUT_GO_AXX),
+  AXX_TA_legs_A3  = run_ora_general(axx_TA_legs_A3_genes,  background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_TA_legs_A3_dominant",  OUT_GO_AXX),
+  AXX_TA_ovary_A1 = run_ora_general(axx_TA_ovary_A1_genes, background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_TA_ovary_A1_dominant", OUT_GO_AXX),
+  AXX_TA_ovary_A3 = run_ora_general(axx_TA_ovary_A3_genes, background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_TA_ovary_A3_dominant", OUT_GO_AXX),
+  
+  AXX_WB_legs_A1  = run_ora_general(axx_WB_legs_A1_genes,  background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_WB_legs_A1_dominant",  OUT_GO_AXX),
+  AXX_WB_legs_A3  = run_ora_general(axx_WB_legs_A3_genes,  background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_WB_legs_A3_dominant",  OUT_GO_AXX),
+  AXX_WB_ovary_A1 = run_ora_general(axx_WB_ovary_A1_genes, background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXX_WB_ovary_A1_dominant", OUT_GO_AXX),
+  AXX_WB_ovary_A3 = run_ora_general(axx_WB_ovary_A3_genes, background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXX_WB_ovary_A3_dominant", OUT_GO_AXX),
+  
+  AXP_MK_legs_A1  = run_ora_general(axpMK_legs_A1_genes,  background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXP_MK_legs_A1_dominant",  OUT_GO_AXX),
+  AXP_MK_legs_A3  = run_ora_general(axpMK_legs_A3_genes,  background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXP_MK_legs_A3_dominant",  OUT_GO_AXX),
+  AXP_MK_ovary_A1 = run_ora_general(axpMK_ovary_A1_genes, background_genes_axx_A1, go_axx$term2gene, go_axx$term2name, "AXP_MK_ovary_A1_dominant", OUT_GO_AXX),
+  AXP_MK_ovary_A3 = run_ora_general(axpMK_ovary_A3_genes, background_genes_axx_A3, go_axx$term2gene, go_axx$term2name, "AXP_MK_ovary_A3_dominant", OUT_GO_AXX)
+)
+saveRDS(go_axx_results, file.path(OUT_GO_AXX, "GO_results_axx_per_pop_tissue_dominance.rds"))
+
+
+# (2) Pooled populations (per tissue x dominance) 
+
+all_A1_legs  <- unique(c(axx_AB_legs_A1_genes,  axx_TA_legs_A1_genes,  axx_WB_legs_A1_genes,  axpMK_legs_A1_genes))
+all_A3_legs  <- unique(c(axx_AB_legs_A3_genes,  axx_TA_legs_A3_genes,  axx_WB_legs_A3_genes,  axpMK_legs_A3_genes))
+all_A1_ovary <- unique(c(axx_AB_ovary_A1_genes, axx_TA_ovary_A1_genes, axx_WB_ovary_A1_genes, axpMK_ovary_A1_genes))
+all_A3_ovary <- unique(c(axx_AB_ovary_A3_genes, axx_TA_ovary_A3_genes, axx_WB_ovary_A3_genes, axpMK_ovary_A3_genes))
+
+OUT_GO_POOLED_AXX <- file.path(OUT_DESEQ2, "GO_analysis", "clusterProfiler_pooled_populations")
+dir.create(OUT_GO_POOLED_AXX, showWarnings = FALSE, recursive = TRUE)
+
+go_axx_pooled_results <- list(
+  legs_A1  = run_ora_general(all_A1_legs,  background_genes_axx_A1, go_axx$term2gene, go_axx$term2name,
+                             "axx_pooled_legs_A1_dominant",  OUT_GO_POOLED_AXX, top_n = 20, height = 10),
+  legs_A3  = run_ora_general(all_A3_legs,  background_genes_axx_A3, go_axx$term2gene, go_axx$term2name,
+                             "axx_pooled_legs_A3_dominant",  OUT_GO_POOLED_AXX, top_n = 20, height = 10),
+  ovary_A1 = run_ora_general(all_A1_ovary, background_genes_axx_A1, go_axx$term2gene, go_axx$term2name,
+                             "axx_pooled_ovary_A1_dominant", OUT_GO_POOLED_AXX, top_n = 20, height = 10),
+  ovary_A3 = run_ora_general(all_A3_ovary, background_genes_axx_A3, go_axx$term2gene, go_axx$term2name,
+                             "axx_pooled_ovary_A3_dominant", OUT_GO_POOLED_AXX, top_n = 20, height = 10)
+)
+saveRDS(go_axx_pooled_results, file.path(OUT_GO_POOLED_AXX, "GO_results_axx_pooled.rds"))
+
+
+# (3) Pooled tissue & dominance, per population 
+
+get_heb_genes_axx <- function(deseq_obj, sco_col_A1, sco_col_A3) {
+  ogs <- deseq_obj$res_df %>% filter(dominance %in% c("A1_dominant", "A3_dominant")) %>% pull(Orthogroup)
+  ids_A1 <- sco[[sco_col_A1]][match(ogs, sco$Orthogroup)]
+  ids_A3 <- sco[[sco_col_A3]][match(ogs, sco$Orthogroup)]
+  gsub("\\.t\\d+$", "", na.omit(unique(c(ids_A1, ids_A3))))
+}
+
+get_background_genes_axx <- function(deseq_obj, sco_col) {
+  ogs <- deseq_obj$res_df %>% filter(!is.na(log2FoldChange)) %>% pull(Orthogroup)
+  gsub("\\.t\\d+$", "", na.omit(sco[[sco_col]][match(ogs, sco$Orthogroup)]))
+}
+
+pop_sets <- list(
+  AXX_AB = list(legs = axx_AB_vcf_legs, ovary = axx_AB_vcf_ovary),
+  AXX_TA = list(legs = axx_TA_vcf_legs, ovary = axx_TA_vcf_ovary),
+  AXX_WB = list(legs = axx_WB_vcf_legs, ovary = axx_WB_vcf_ovary),
+  AXP_MK = list(legs = axpMK_vcf_legs,  ovary = axpMK_vcf_ovary)
+)
+
+pop_go_sets <- lapply(pop_sets, function(s) list(
+  foreground = unique(c(get_heb_genes_axx(s$legs,  "axx_A1", "axx_A3"),
+                        get_heb_genes_axx(s$ovary, "axx_A1", "axx_A3"))),
+  background = unique(c(get_background_genes_axx(s$legs,  "axx_A1"),
+                        get_background_genes_axx(s$legs,  "axx_A3"),
+                        get_background_genes_axx(s$ovary, "axx_A1"),
+                        get_background_genes_axx(s$ovary, "axx_A3")))
+))
+
+OUT_GO_LINEAGE_AXX <- file.path(OUT_DESEQ2, "GO_analysis", "clusterProfiler_pooled_TissueDominance")
+dir.create(OUT_GO_LINEAGE_AXX, showWarnings = FALSE, recursive = TRUE)
+
+go_axx_pop_pooled_results <- lapply(names(pop_go_sets), function(nm) {
+  s <- pop_go_sets[[nm]]
+  run_ora_general(s$foreground, s$background, go_axx$term2gene, go_axx$term2name,
+                  nm, OUT_GO_LINEAGE_AXX)
+})
+names(go_axx_pop_pooled_results) <- names(pop_go_sets)
+
+saveRDS(go_axx_pop_pooled_results, file.path(OUT_GO_LINEAGE_AXX, "GO_results_axx_per_population_pooled.rds"))
+
+
+
+
+
+
+
+
+
 
 
 

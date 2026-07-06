@@ -13,6 +13,9 @@ library(ontologyIndex)
 library(clusterProfiler)
 library(Biostrings)
 library(zoo) 
+library(ComplexHeatmap)
+library(circlize)
+library(ggplotify)
 
 setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC")
 
@@ -1912,8 +1915,8 @@ lineage_lookups <- list(
 )
 
 
-# ── Annotation function ───────────────────────────────────────────────────────
-#
+# Annotation function
+
 # For each "/" separated gene ID in the geneID column:
 #   Pooled format "axg|chr01_A1-g1":
 #     splits on "|" → lineage + bare ID
@@ -1923,37 +1926,44 @@ lineage_lookups <- list(
 #     looks up in fallback_lookup (the lineage-specific table for that file)
 #     returns "Rdrp" (or "chr01_A1-g1" if no name found)
 
+# Function to annotate geneIDs with gene names
+# lookup table for per-lineage analyses is NULL because it doesn't have the lineage prefix
 annotate_gene_names <- function(df, fallback_lookup = NULL) {
   df %>%
     mutate(gene_names = map_chr(geneID, function(ids) {
+      # split the gene list so each gene can get processed separately (e.g.: axg|gene1, axp|gene1, etc.)
       genes  <- str_split(ids, "/")[[1]]
+      # process each gene separately
       result <- map_chr(genes, function(g) {
+        # if the gene carries a lineage prefix, split the geneID from prefix
         if (str_detect(g, "\\|")) {
-          # pooled format — prefix present
           parts   <- str_split_fixed(g, "\\|", 2)
           lineage <- parts[1]
           bare_id <- parts[2]
+          # choose the lookup table for that lineage (produced above)
           lookup  <- lineage_lookups[[lineage]]
+          # look up the preferred gene name and return annotated name (e.g.: axg|Rdrp)
           if (!is.null(lookup)) {
             nm <- lookup$gene_name[match(bare_id, lookup$gene)]
             if (!is.na(nm)) return(paste0(lineage, "|", nm))
           }
-          g   # fall back to original "lineage|geneID"
+          g  
         } else {
-          # per-lineage format — no prefix
+          # per-lineage ORA has no prefix, so it will map IDs directly to gene name (e.g.: geneXXX to Rdrp)
           if (!is.null(fallback_lookup)) {
             nm <- fallback_lookup$gene_name[match(g, fallback_lookup$gene)]
             if (!is.na(nm)) return(nm)
           }
-          g   # fall back to original gene ID
+          g   # return the gene ID if gene name is absent
         }
       })
+      # remove duplicate names
       paste(unique(result), collapse = "/")
     }))
 }
 
 # Picks the correct fallback lookup for per-lineage files based on filename.
-# Pooled files return NULL — lineage is handled per-gene inside annotate_gene_names()
+# Pooled files return NULL since the lineage prefix is handled per-gene inside annotate_gene_names()
 pick_fallback_lookup <- function(filename) {
   bn <- basename(filename)
   if      (grepl("^axg", bn)) gene_names_axg
@@ -1962,9 +1972,7 @@ pick_fallback_lookup <- function(filename) {
   else                         NULL
 }
 
-
-# ── Annotate all GO/KEGG output directories ───────────────────────────────────
-
+# Annotate all GO/KEGG output directories
 dirs_to_annotate <- list(
   go_per_lineage   = OUT_GO,           # clusterProfiler per-lineage
   kegg_per_lineage = OUT_KEGG,         # KEGG per-lineage
@@ -1972,6 +1980,7 @@ dirs_to_annotate <- list(
   go_lineage_pool  = OUT_GO_LINEAGE    # pooled tissue/dominance per lineage
 )
 
+# Saves outputs into "annotated" folder
 for (dir_label in names(dirs_to_annotate)) {
   dir_path  <- dirs_to_annotate[[dir_label]]
   out_annot <- file.path(dir_path, "annotated")
@@ -2004,7 +2013,6 @@ for (dir_label in names(dirs_to_annotate)) {
   }
 }
 
-cat("\nDone — annotated CSVs in annotated/ subdirectory within each output dir\n")
 
 
 # 19. HEB dot plot along genome with tracks -------------------------------
@@ -2881,6 +2889,322 @@ all_og_coords %>%
 
 # 7526  321 Mb
 
+
+
+# HEATMAP -----------------------------------------------------------------
+
+
+# HEB heatmaps with hierarchical clustering, via ComplexHeatmap.
+#
+# Two matrices, same 4 gene sets (ribosome / muscle / reproduction / all HEB):
+#   lfc_mat        - 4 lineages (AXG, AXP_WB, AXI_WB, AXI_PG), tissue pooled,
+#                    values = mean log2FC(A/B) -> "do lineages share HEB
+#                    direction/magnitude?"
+#   hap_tissue_mat - 4 groups (A_Leg, A_Ovary, B_Leg, B_Ovary), lineage pooled,
+#                    values = z-scored log2(normalised expression) -> "is
+#                    expression pattern driven more by haplotype or by tissue?"
+#
+# NA-guard: genes with zero variance across columns give NA correlations,
+# which crash hclust — those are treated as uncorrelated (0) instead.
+
+
+OUT_HM <- file.path(OUT_DESEQ2, "heatmaps")
+dir.create(OUT_HM, showWarnings = FALSE, recursive = TRUE)
+
+
+# -- 1. GO gene sets ----------------------------------------------------------
+
+ribosome_go_terms <- c("GO:0005840","GO:0022626","GO:0022625","GO:0022627",
+                       "GO:0003735","GO:0006412","GO:0000028","GO:0042273")
+reprod_go_terms   <- c("GO:0019953","GO:0007276","GO:0048232","GO:0048477",
+                       "GO:0007292","GO:0007281","GO:0048609","GO:0022414","GO:0007283")
+muscle_go_terms   <- c("GO:0006936","GO:0003012","GO:0030016","GO:0030017",
+                       "GO:0030018","GO:0031430","GO:0032982","GO:0030239",
+                       "GO:0055002","GO:0042692","GO:0008307")
+
+map_genes_to_ogs <- function(term2gene_df, sco_col) {
+  term2gene_df %>%
+    inner_join(sco %>% dplyr::select(Orthogroup, all_of(sco_col)) %>%
+                 rename(gene = all_of(sco_col)), by = "gene") %>%
+    dplyr::select(term, Orthogroup) %>% distinct()
+}
+
+og_go <- purrr::map2_dfr(
+  list(go_axg$term2gene, go_axp$term2gene, go_axi$term2gene),
+  list("axg_A1", "axp_A1", "axi_A"),
+  map_genes_to_ogs
+) %>% distinct()
+
+
+# -- 2. Matrix 1: lineage x mean log2FC (tissue pooled) ----------------------
+
+pooled_lfc <- function(legs_res, ovary_res, name) {
+  full_join(legs_res$res_df  %>% dplyr::select(Orthogroup, l = log2FoldChange),
+            ovary_res$res_df %>% dplyr::select(Orthogroup, o = log2FoldChange),
+            by = "Orthogroup") %>%
+    transmute(Orthogroup, !!name := rowMeans(cbind(l, o), na.rm = TRUE))
+}
+
+lfc_mat <- purrr::reduce(list(
+  pooled_lfc(axg_vcf_legs,    axg_vcf_ovary,    "AXG"),
+  pooled_lfc(axp_WB_vcf_legs, axp_WB_vcf_ovary, "AXP_WB"),
+  pooled_lfc(axi_WB_vcf_legs, axi_WB_vcf_ovary, "AXI_WB"),
+  pooled_lfc(axi_PG_vcf_legs, axi_PG_vcf_ovary, "AXI_PG")
+), full_join, by = "Orthogroup") %>%
+  column_to_rownames("Orthogroup") %>% as.matrix()
+
+cat("lfc_mat:", dim(lfc_mat), "\n")
+
+
+# -- 3. Matrix 2: haplotype x tissue, z-scored, lineage pooled ---------------
+# mean_norm_<hap> column names differ by lineage (A1/B vs A/B1) — spec table
+# below records which column is "A" and which is "B" for each lineage/tissue.
+
+expr_specs <- list(
+  list(res = axg_vcf_legs,     hapA = "mean_norm_A1", hapB = "mean_norm_B",  lin = "AXG",    tis = "Leg"),
+  list(res = axg_vcf_ovary,    hapA = "mean_norm_A1", hapB = "mean_norm_B",  lin = "AXG",    tis = "Ovary"),
+  list(res = axp_WB_vcf_legs,  hapA = "mean_norm_A1", hapB = "mean_norm_B",  lin = "AXP_WB", tis = "Leg"),
+  list(res = axp_WB_vcf_ovary, hapA = "mean_norm_A1", hapB = "mean_norm_B",  lin = "AXP_WB", tis = "Ovary"),
+  list(res = axi_WB_vcf_legs,  hapA = "mean_norm_A",  hapB = "mean_norm_B1", lin = "AXI_WB", tis = "Leg"),
+  list(res = axi_WB_vcf_ovary, hapA = "mean_norm_A",  hapB = "mean_norm_B1", lin = "AXI_WB", tis = "Ovary"),
+  list(res = axi_PG_vcf_legs,  hapA = "mean_norm_A",  hapB = "mean_norm_B1", lin = "AXI_PG", tis = "Leg"),
+  list(res = axi_PG_vcf_ovary, hapA = "mean_norm_A",  hapB = "mean_norm_B1", lin = "AXI_PG", tis = "Ovary")
+)
+
+expr_list <- list()
+for (s in expr_specs) {
+  df <- s$res$res_df
+  expr_list[[paste0(s$lin, "_A_", s$tis)]] <- df %>% transmute(Orthogroup, val = log2(.data[[s$hapA]] + 1))
+  expr_list[[paste0(s$lin, "_B_", s$tis)]] <- df %>% transmute(Orthogroup, val = log2(.data[[s$hapB]] + 1))
+}
+
+expr_mat_long <- purrr::reduce(
+  purrr::imap(expr_list, ~rename(.x, !!.y := val)), full_join, by = "Orthogroup"
+) %>% column_to_rownames("Orthogroup") %>% as.matrix()
+
+expr_z <- scale(expr_mat_long)
+pool_cols <- function(pat) rowMeans(expr_z[, grep(pat, colnames(expr_z)), drop = FALSE], na.rm = TRUE)
+
+hap_tissue_mat <- cbind(
+  A_Leg   = pool_cols("_A_Leg$"),   A_Ovary = pool_cols("_A_Ovary$"),
+  B_Leg   = pool_cols("_B_Leg$"),   B_Ovary = pool_cols("_B_Ovary$")
+)
+rownames(hap_tissue_mat) <- rownames(expr_z)
+
+cat("hap_tissue_mat:", dim(hap_tissue_mat), "\n")
+
+
+# -- 4. Gene sets (intersected with tested universe) -------------------------
+
+get_ogs <- function(terms) og_go %>% filter(term %in% terms) %>% pull(Orthogroup) %>% unique()
+
+res_list_all <- list(axg_vcf_legs, axg_vcf_ovary, axp_WB_vcf_legs, axp_WB_vcf_ovary,
+                     axi_WB_vcf_legs, axi_WB_vcf_ovary, axi_PG_vcf_legs, axi_PG_vcf_ovary)
+all_heb_ogs <- unique(unlist(lapply(res_list_all, function(x)
+  x$res_df %>% filter(padj <= 0.05, !is.na(padj)) %>% pull(Orthogroup))))
+
+gene_sets <- list(
+  ribosome     = intersect(get_ogs(ribosome_go_terms), rownames(lfc_mat)),
+  muscle       = intersect(get_ogs(muscle_go_terms),   rownames(lfc_mat)),
+  reproduction = intersect(get_ogs(reprod_go_terms),   rownames(lfc_mat)),
+  all_HEB      = intersect(all_heb_ogs,                rownames(lfc_mat))
+)
+print(sapply(gene_sets, length))
+
+
+# -- 5. Heatmap function (ComplexHeatmap) ------------------------------------
+
+draw_heb_heatmap <- function(mat, og_set, title, filename,
+                             value_range = 3, min_genes = 2,
+                             show_rownames = FALSE,
+                             col_group = c("lineage", "haptissue"),
+                             plot_width = 8, plot_height = 8) {
+  col_group <- match.arg(col_group)
+  
+  m <- mat[rownames(mat) %in% og_set, , drop = FALSE]
+  m <- m[rowSums(!is.na(m)) >= min_genes, , drop = FALSE]
+  cat(title, "-- genes:", nrow(m), "\n")
+  if (nrow(m) < 2) { cat("  Too few genes -- skipping\n"); return(invisible(NULL)) }
+  
+  m_clip <- pmax(pmin(m, value_range), -value_range)
+  m_imp  <- t(apply(m_clip, 1, function(x) { x[is.na(x)] <- mean(x, na.rm = TRUE); x }))
+  m_imp[is.nan(m_imp)] <- 0
+  
+  safe_cor <- function(x) { cr <- cor(x, use = "complete.obs"); cr[is.na(cr)] <- 0; cr }
+  row_clust <- hclust(as.dist(1 - safe_cor(t(m_imp))), method = "ward.D2")
+  col_clust <- hclust(as.dist(1 - safe_cor(m_imp)),    method = "ward.D2")
+  
+  col_fun <- colorRamp2(c(-value_range, 0, value_range), c("#B2182B", "white", "#2166AC"))
+  
+  ann <- if (col_group == "lineage") {
+    HeatmapAnnotation(Lineage = colnames(m), col = list(
+      Lineage = c(AXG = "#CC79A7", AXP_WB = "#009E73", AXI_WB = "#E69F00", AXI_PG = "#56B4E9")))
+  } else {
+    HeatmapAnnotation(
+      Haplotype = ifelse(grepl("^A_", colnames(m)), "A", "B"),
+      Tissue    = ifelse(grepl("Leg$", colnames(m)), "Leg", "Ovary"),
+      col = list(Haplotype = c(A = "#0072B2", B = "#D55E00"),
+                 Tissue    = c(Leg = "#999999", Ovary = "#F0E442")))
+  }
+  
+  ht <- Heatmap(m_clip,
+                name               = if (col_group == "lineage") "log2FC" else "z-score",
+                col                = col_fun,
+                na_col             = "grey85",
+                cluster_rows       = row_clust,
+                cluster_columns    = col_clust,
+                show_row_names     = show_rownames,
+                show_column_names  = TRUE,
+                top_annotation     = ann,
+                column_title       = title,
+                row_names_gp       = gpar(fontsize = 6),
+                column_names_gp    = gpar(fontsize = 10),
+                use_raster         = TRUE,
+                raster_quality     = 5)
+  
+  gg <- as.ggplot(grid.grabExpr(draw(ht)))
+  ggsave(file.path(OUT_HM, filename), plot = gg,
+         width = plot_width, height = plot_height,
+         device = cairo_pdf, limitsize = FALSE)
+  invisible(ht)
+}
+
+# -- 6. Run all combinations --------------------------------------------------
+
+for (nm in names(gene_sets)) {
+  draw_heb_heatmap(lfc_mat, gene_sets[[nm]],
+                   title         = paste0("HEB - ", nm, " (mean log2FC A/B)"),
+                   filename      = paste0("heatmap_", nm, ".pdf"),
+                   value_range   = 3,
+                   show_rownames = (nm != "all_HEB"),
+                   col_group     = "lineage")
+  
+  draw_heb_heatmap(hap_tissue_mat, gene_sets[[nm]],
+                   title         = paste0("A/B x Leg/Ovary - ", nm, " (z-scored expression)"),
+                   filename      = paste0("heatmap_hapTissue_", nm, ".pdf"),
+                   value_range   = 3,
+                   show_rownames = (nm != "all_HEB"),
+                   col_group     = "haptissue")
+}
+
+
+
+
+# GSEA --------------------------------------------------------------------
+
+# Ref: https://github.com/dadrasarmin/enrichment_analysis_for_non_model_organism
+#
+# Key design choice: GSEA needs ONE signed value per gene per ranked list —
+# unlike ORA, there's no separate A-dominant/B-dominant foreground. Since
+# log2FoldChange is already a signed A-vs-B contrast, each Orthogroup is
+# identified by its A-haplotype gene ID (axg_A1/axp_A1/axi_A), matching the
+# convention your script already uses for background_A_pooled.
+
+OUT_GSEA_POOLED  <- file.path(dirname(OUT_GO_POOLED),  "GSEA_pooled_lineages")
+OUT_GSEA_LINEAGE <- file.path(dirname(OUT_GO_LINEAGE), "GSEA_pooled_TissueDominance")
+dir.create(OUT_GSEA_POOLED,  showWarnings = FALSE, recursive = TRUE)
+dir.create(OUT_GSEA_LINEAGE, showWarnings = FALSE, recursive = TRUE)
+
+
+# -- 1. GSEA runner (shared by both datasets) --------------------------------
+
+run_gsea <- function(ranked_list, term2gene, term2name, label, out_dir,
+                     top_n = 30, width = 10, height = 8) {
+  cat("Running GSEA:", label, "- n genes:", length(ranked_list), "\n")
+  
+  gsea <- GSEA(geneList      = sort(ranked_list, decreasing = TRUE),
+               TERM2GENE     = term2gene,
+               TERM2NAME     = term2name,
+               minGSSize     = 10,
+               maxGSSize     = 200,
+               eps           = 1e-10,
+               pvalueCutoff  = 0.05,
+               pAdjustMethod = "BH")
+  
+  if (is.null(gsea) || nrow(gsea@result) == 0) {
+    cat("  No GSEA results\n"); return(NULL)
+  }
+  
+  write.csv(gsea@result, file.path(out_dir, paste0(label, "_GSEA.csv")), row.names = FALSE)
+  n_sig <- sum(gsea@result$p.adjust <= 0.05)
+  cat("  Significant terms:", n_sig, "\n")
+  
+  if (n_sig > 0) {
+    p <- ridgeplot(gsea, core_enrichment = FALSE, fill = "p.adjust",
+                   orderBy = "NES", showCategory = top_n) +
+      ggtitle(paste("GSEA -", gsub("_", " ", label)))
+    ggsave(file.path(out_dir, paste0(label, "_GSEA_ridgeplot.pdf")), p, width = width, height = height)
+  }
+  gsea
+}
+
+
+# -- 2. Dataset 1: pooled lineages (tissue kept separate: Legs, Ovary) -------
+# Combines AXG + AXP_WB + AXI_WB + AXI_PG into one ranked list per tissue,
+# gene IDs prefixed by lineage, matching go_pooled$term2gene's ID space.
+
+build_ranked_list_pooled <- function(res_objs, prefixes, sco_cols) {
+  df <- purrr::pmap_dfr(list(res_objs, prefixes, sco_cols), function(res, px, sco_col) {
+    res$res_df %>%
+      filter(!is.na(log2FoldChange)) %>%
+      mutate(gene_id = sco[[sco_col]][match(Orthogroup, sco$Orthogroup)]) %>%
+      filter(!is.na(gene_id)) %>%
+      mutate(gene_id = gsub("\\.t\\d+$", "", gene_id),
+             gene    = paste0(px, "|", gene_id)) %>%
+      dplyr::select(gene, log2FoldChange)
+  })
+  # AXI_WB and AXI_PG share the same axi gene ID space — if both give a value
+  # for the same gene, keep whichever has the larger absolute log2FC
+  df <- df %>% group_by(gene) %>% slice_max(abs(log2FoldChange), n = 1, with_ties = FALSE) %>% ungroup()
+  ranked <- df$log2FoldChange
+  names(ranked) <- df$gene
+  sort(ranked, decreasing = TRUE)
+}
+
+legs_ranked_pooled  <- build_ranked_list_pooled(
+  list(axg_vcf_legs, axp_WB_vcf_legs, axi_WB_vcf_legs, axi_PG_vcf_legs),
+  c("axg", "axp", "axi", "axi"), c("axg_A1", "axp_A1", "axi_A", "axi_A"))
+
+ovary_ranked_pooled <- build_ranked_list_pooled(
+  list(axg_vcf_ovary, axp_WB_vcf_ovary, axi_WB_vcf_ovary, axi_PG_vcf_ovary),
+  c("axg", "axp", "axi", "axi"), c("axg_A1", "axp_A1", "axi_A", "axi_A"))
+
+gsea_pooled_results <- list(
+  legs  = run_gsea(legs_ranked_pooled,  go_pooled$term2gene, go_pooled$term2name, "pooled_legs",  OUT_GSEA_POOLED),
+  ovary = run_gsea(ovary_ranked_pooled, go_pooled$term2gene, go_pooled$term2name, "pooled_ovary", OUT_GSEA_POOLED)
+)
+saveRDS(gsea_pooled_results, file.path(OUT_GSEA_POOLED, "GSEA_results_pooled.rds"))
+
+
+# -- 3. Dataset 2: pooled tissue & dominance, per lineage --------------------
+# Reuses lfc_mat (already mean log2FC across legs+ovary per lineage) and each
+# lineage's own term2gene table (go_axg_px/go_axp_px/go_axi_px), matching how
+# OUT_GO_LINEAGE pools tissue+dominance but keeps lineages separate.
+
+build_ranked_list_lineage <- function(lfc_col, sco_col, prefix) {
+  df <- tibble(Orthogroup = names(lfc_col), log2FC = as.numeric(lfc_col)) %>%
+    filter(!is.na(log2FC)) %>%
+    mutate(gene_id = sco[[sco_col]][match(Orthogroup, sco$Orthogroup)]) %>%
+    filter(!is.na(gene_id)) %>%
+    mutate(gene_id = gsub("\\.t\\d+$", "", gene_id),
+           gene    = paste0(prefix, "|", gene_id))
+  ranked <- df$log2FC
+  names(ranked) <- df$gene
+  sort(ranked, decreasing = TRUE)
+}
+
+axg_ranked    <- build_ranked_list_lineage(lfc_mat[, "AXG"],    "axg_A1", "axg")
+axp_WB_ranked <- build_ranked_list_lineage(lfc_mat[, "AXP_WB"], "axp_A1", "axp")
+axi_WB_ranked <- build_ranked_list_lineage(lfc_mat[, "AXI_WB"], "axi_A",  "axi")
+axi_PG_ranked <- build_ranked_list_lineage(lfc_mat[, "AXI_PG"], "axi_A",  "axi")
+
+gsea_lineage_results <- list(
+  AXG    = run_gsea(axg_ranked,    go_axg_px$term2gene, go_axg_px$term2name, "AXG",    OUT_GSEA_LINEAGE),
+  AXP_WB = run_gsea(axp_WB_ranked, go_axp_px$term2gene, go_axp_px$term2name, "AXP_WB", OUT_GSEA_LINEAGE),
+  AXI_WB = run_gsea(axi_WB_ranked, go_axi_px$term2gene, go_axi_px$term2name, "AXI_WB", OUT_GSEA_LINEAGE),
+  AXI_PG = run_gsea(axi_PG_ranked, go_axi_px$term2gene, go_axi_px$term2name, "AXI_PG", OUT_GSEA_LINEAGE)
+)
+saveRDS(gsea_lineage_results, file.path(OUT_GSEA_LINEAGE, "GSEA_results_per_lineage.rds"))
 
 
 
