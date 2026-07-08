@@ -427,9 +427,11 @@ axx_WB_vcf_ovary <- run_deseq2_default_padj(
   design_formula = "~ sample_id + haplotype", output_prefix = "axx_WB_vcf_ovary_5pop")
 
 
-# 12. Compare LFC across 5 populations ----------------------------
 
-## -- (a) Build the matrix------
+# 12. Compare LFC across 5 populations ------------------------------------------
+
+
+## -- (a) Build the matrix ------------------------------------------------------
 
 # Pull OG and LFC from DESeq2 result dataframe
 tissue_lfc <- function(res, name) {

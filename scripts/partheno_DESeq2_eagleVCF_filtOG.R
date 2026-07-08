@@ -150,6 +150,8 @@ common_ogs_vcf <- common_ogs_vcf[!common_ogs_vcf %in% og_remove]
 cat("OGs after phylo filter: ", length(common_ogs_vcf), "\n") #6,441
 
 saveRDS(common_ogs_vcf, file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
+writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_filtOG.txt"))
+
 common_ogs_vcf <- readRDS(file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
 
 

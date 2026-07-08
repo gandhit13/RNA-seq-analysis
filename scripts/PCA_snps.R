@@ -1239,6 +1239,208 @@ saveRDS(
 
 
 
+# PCA - Only Acanthoxyla --------------------------------------------------
+
+axx_raw_vcf <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_axxA1/vcf/filtered/all_samples_legs_noCLM_noAXXBG_minDP10_maxDP200_miss50.recode.vcf"
+cli_raw_vcf <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/vcf/filtered/all_samples_legs_noCLM_noAXXBG_minDP10_maxDP200_miss50.recode.vcf"
+
+# CLF_*/AXX_BG already removed at the VCF level via vcftools --keep — this
+# list is a safety net for anything that slipped through
+POPS_REMOVE <- c("CLF_OV", "CLF_LK", "CLF_CK", "AXX_BG")
+
+run_full_pca_pipeline <- function(vcf_path, out_dir, ref_label) {
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  
+  # 1. Load VCF
+  cat("\n==", ref_label, "==\n")
+  cat("Loading filtered VCF (no CLF/AXX-BG, minDP10_maxDP200_miss50)...\n")
+  vcf <- read.vcfR(vcf_path, verbose = TRUE)
+  cat("Variants:", nrow(vcf@gt), "| Samples:", ncol(vcf@gt) - 1, "\n")
+  
+  # 2. Filter samples — remove -H-, -M-, rogue AXP-WB-L, and any remaining unwanted pops
+  samples  <- colnames(vcf@gt)[-1]
+  meta_all <- build_meta(samples)
+  pops_to_drop <- meta_all$sample[meta_all$population %in% POPS_REMOVE]
+  
+  keep <- samples[
+    !grepl("-H-", samples) &
+      !grepl("-M-", samples) &
+      samples != "AXP-WB-L" &
+      !samples %in% pops_to_drop
+  ]
+  
+  cat("Kept:", length(keep), "| Removed:", length(samples) - length(keep), "\n")
+  cat("Removed:\n"); print(setdiff(samples, keep))
+  
+  vcf_filt <- vcf[, c("FORMAT", keep)]
+  
+  # 3. Convert to numeric dosage
+  gt_num <- gt_to_dosage(vcf_filt)
+  cat("Missing proportion:", round(mean(is.na(gt_num)), 3), "\n")
+  
+  miss <- rowMeans(is.na(gt_num))
+  cat("\nSNP counts at different missingness thresholds:\n")
+  cat("< 20% missing:", sum(miss < 0.20), "\n")
+  cat("< 30% missing:", sum(miss < 0.30), "\n")
+  cat("< 50% missing:", sum(miss < 0.50), "\n")
+  
+  # 4 & 5. Run PCA at multiple missingness thresholds
+  pca50 <- run_vcf_pca(gt_num, miss_threshold = 0.5, label = paste(ref_label, "minDP10 miss50"))
+  pca30 <- run_vcf_pca(gt_num, miss_threshold = 0.3, label = paste(ref_label, "minDP10 miss30"))
+  pca20 <- run_vcf_pca(gt_num, miss_threshold = 0.2, label = paste(ref_label, "minDP10 miss20"))
+  pca10 <- run_vcf_pca(gt_num, miss_threshold = 0.1, label = paste(ref_label, "minDP10 miss10"))
+  
+  var_exp50 <- round(get_eig(pca50$pca)[1:5, "variance.percent"], 1)
+  var_exp30 <- round(get_eig(pca30$pca)[1:5, "variance.percent"], 1)
+  var_exp20 <- round(get_eig(pca20$pca)[1:5, "variance.percent"], 1)
+  var_exp10 <- round(get_eig(pca10$pca)[1:5, "variance.percent"], 1)
+  
+  cat("minDP10 miss50 variance explained (PC1-5):", var_exp50, "\n")
+  cat("minDP10 miss30 variance explained (PC1-5):", var_exp30, "\n")
+  cat("minDP10 miss20 variance explained (PC1-5):", var_exp20, "\n")
+  cat("minDP10 miss10 variance explained (PC1-5):", var_exp10, "\n")
+  
+  # 6. Metadata
+  meta <- build_meta(rownames(pca50$gt_imp))
+  
+  # 7. Plot
+  p_pca12_50 <- plot_vcf_pca(
+    pca50$pca, meta, var_exp50,
+    title    = paste0(ref_label, " ref PCA - no CLF/AXX-BG (minDP10_maxDP200_miss50_minQ30)"),
+    subtitle = paste0(ncol(pca50$gt_imp), " SNPs | ", nrow(pca50$gt_imp), " samples")
+  )
+  p_pca12_30 <- plot_vcf_pca(
+    pca30$pca, meta, var_exp30,
+    title    = paste0(ref_label, " ref PCA - no CLF/AXX-BG (minDP10_maxDP200_miss30_minQ30)"),
+    subtitle = paste0(ncol(pca30$gt_imp), " SNPs | ", nrow(pca30$gt_imp), " samples")
+  )
+  p_pca12_20 <- plot_vcf_pca(
+    pca20$pca, meta, var_exp20,
+    title    = paste0(ref_label, " ref PCA - no CLF/AXX-BG (minDP10_maxDP200_miss20_minQ30)"),
+    subtitle = paste0(ncol(pca20$gt_imp), " SNPs | ", nrow(pca20$gt_imp), " samples")
+  )
+  
+  p_pca12_10 <- plot_vcf_pca(
+    pca10$pca, meta, var_exp10,
+    title    = paste0(ref_label, " ref PCA - no CLF/AXX-BG (minDP10_maxDP200_miss10_minQ30)"),
+    subtitle = paste0(ncol(pca10$gt_imp), " SNPs | ", nrow(pca10$gt_imp), " samples")
+  )
+  
+  print(p_pca12_50); print(p_pca12_30); print(p_pca12_20); print(p_pca12_10)
+  
+  ggsave(file.path(out_dir, paste0(ref_label, "_onlyAcanthoxyla_minDP10_maxDP200_miss50_minQ30_PCA_PC1v2.png")), p_pca12_50, width = 10, height = 8, dpi = 300)
+  ggsave(file.path(out_dir, paste0(ref_label, "_onlyAcanthoxyla_minDP10_maxDP200_miss30_minQ30_PCA_PC1v2.png")), p_pca12_30, width = 10, height = 8, dpi = 300)
+  ggsave(file.path(out_dir, paste0(ref_label, "_onlyAcanthoxyla_minDP10_maxDP200_miss20_minQ30_PCA_PC1v2.png")), p_pca12_20, width = 10, height = 8, dpi = 300)
+  ggsave(file.path(out_dir, paste0(ref_label, "_onlyAcanthoxyla_minDP10_maxDP200_miss10_minQ30_PCA_PC1v2.png")), p_pca12_10, width = 10, height = 8, dpi = 300)
+  
+  saveRDS(
+    list(pca50 = pca50$pca, pca30 = pca30$pca, pca20 = pca20$pca, pca10 = pca10$pca, meta = meta),
+    file.path(out_dir, paste0(ref_label, "_noCLF_noAXXBG_minDP10_maxDP200_minQ30_pca_results.rds"))
+  )
+  
+  list(pca50 = pca50, pca30 = pca30, pca20 = pca20, pca10 = pca10, meta = meta,
+       plots = list(p50 = p_pca12_50, p30 = p_pca12_30, p20 = p_pca12_20, p10 = p_pca12_10))
+}
+
+
+axx_results <- run_full_pca_pipeline(
+  vcf_path = axx_raw_vcf,
+  out_dir  = "/nesi/nobackup/ga02470/rnaseq_map/bcftools_axxA1/pca_RNAseq_pop",
+  ref_label = "AxxA1"
+)
+
+cli_results <- run_full_pca_pipeline(
+  vcf_path = cli_raw_vcf,
+  out_dir  = "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/pca_RNAseq_pop",
+  ref_label = "Cli"
+)
+
+
+
+
+# Check missingness -------------------------------------------------------
+
+OUT_MISSINGNESS <- "/nesi/nobackup/ga02470/rnaseq_map/vcf_missingness_reports"
+dir.create(OUT_MISSINGNESS, showWarnings = FALSE, recursive = TRUE)
+
+check_missingness <- function(vcf_path, out_dir, label) {
+  cat("\n==", label, "==\n")
+  cat("Loading:", vcf_path, "\n")
+  
+  vcf <- read.vcfR(vcf_path)
+  
+  # Extract the genotype matrix (rows = SNPs, cols = samples)
+  genos <- extract.gt(vcf, element = "GT", as.numeric = FALSE)
+  
+  # ----------------------------
+  # Per-sample missingness
+  # ----------------------------
+  count_missing <- function(gt) sum(gt == "./." | is.na(gt))
+  total_snps    <- nrow(genos)
+  
+  missing_counts  <- apply(genos, 2, count_missing)
+  percent_missing <- (missing_counts / total_snps) * 100
+  
+  results_df <- data.frame(
+    Taxon               = colnames(genos),
+    Missing_Characters  = missing_counts,
+    Total_SNPs          = total_snps,
+    Percent_Missing     = round(percent_missing, 2)
+  )
+  
+  # ----------------------------
+  # Per-SNP missingness
+  # ----------------------------
+  snp_missing_counts <- apply(genos, 1, function(gt) sum(gt == "./." | is.na(gt)))
+  
+  snp_missing_summary <- data.frame(
+    Min_Missing  = min(snp_missing_counts),
+    Max_Missing  = max(snp_missing_counts),
+    Mean_Missing = round(mean(snp_missing_counts), 2)
+  )
+  
+  # ----------------------------
+  # Output results
+  # ----------------------------
+  cat("\nPer-sample missingness:\n"); print(results_df)
+  cat("\nPer-SNP missingness summary:\n"); print(snp_missing_summary)
+  
+  write.csv(results_df, file = file.path(out_dir, paste0(label, "_perSample.csv")), row.names = FALSE)
+  write.csv(snp_missing_summary, file = file.path(out_dir, paste0(label, "_perSNP.csv")), row.names = FALSE)
+  
+  list(per_sample = results_df, per_snp = snp_missing_summary)
+}
+
+# -- Run on both filtered VCFs -----------------------------------------------
+
+axx_missingness <- check_missingness(
+  vcf_path = axx_raw_vcf,
+  out_dir  = OUT_MISSINGNESS,
+  label    = "AxxA1_noCLF_noAXXBG_minDP10_maxDP200_miss50"
+)
+
+cli_missingness <- check_missingness(
+  vcf_path = cli_raw_vcf,
+  out_dir  = OUT_MISSINGNESS,
+  label    = "Cli_noCLF_noAXXBG_minDP10_maxDP200_miss50"
+)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
