@@ -32,7 +32,6 @@ for (d in c(OUT_QC, OUT_DESEQ2, OUT_PCA, OUT_GO)) {
 }
 
 
-
 # 2. Load and clean raw counts from Eagle-VCF --------------------------------
 
 COUNT_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
@@ -3241,17 +3240,20 @@ plot_go_group_heatmap <- function(group_result, group_label, out_dir) {
     cluster_columns    = col_dend, #clusters the 8 samples
     show_column_dend   = TRUE,
     column_dend_height = unit(2, "cm"),
-    show_row_names     = TRUE, #show gene names
+    show_row_names     = TRUE,
+    row_names_gp       = gpar(fontsize = 5),
     row_labels         = row_labels,
-    row_names_gp       = gpar(fontsize = 8),
     na_col             = "grey85",
     column_title       = group_label,
     column_names_rot   = 45,
+    column_names_gp       = gpar(fontsize = 7),
+    row_title_gp         = gpar(fontsize = 8),
+    column_title_gp       = gpar(fontsize = 10, fontface = "bold"),
     heatmap_legend_param = list(title = "log2FC\n(A/B)")
   )
   
   png(file.path(out_dir, paste0("heatmap_signficantGO_", group_label, "_pooledAB.png")),
-      width = 7, height = 10, units = "in", res = 300)
+      width = 7, height = 7, units = "in", res = 300)
   draw(ht)
   dev.off()
   
@@ -3274,7 +3276,7 @@ muscle_result <- build_go_group_matrix(
 )
 if (!is.null(muscle_result)) plot_go_group_heatmap(muscle_result, "muscle", OUT_HM)
 
-oocyte_result <- build_go_group_matrix(
+oocyte_result <- build_go_group_matrix(S
   term_regex  = "oocyte|pole plasm",
   group_label = "oocyte"
 )
