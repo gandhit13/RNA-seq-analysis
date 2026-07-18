@@ -295,6 +295,17 @@ axx_A3_AB_log2 <- log2_avg(axx_A3_AB_avg)
 axx_A3_WB_log2 <- log2_avg(axx_A3_WB_avg)
 
 
+# Save log2TPM df
+out_dir <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/clean_counts"
+#write_tsv(axg_A1_log2,    file.path(out_dir, "axg_A1_log2.tsv"))
+#write_tsv(axg_B_log2,     file.path(out_dir, "axg_B_log2.tsv"))
+#write_tsv(axp_A1_WB_log2, file.path(out_dir, "axp_A1_WB_log2.tsv"))
+#write_tsv(axp_B_WB_log2,  file.path(out_dir, "axp_B_WB_log2.tsv"))
+#write_tsv(axi_WB_A_log2,  file.path(out_dir, "axi_WB_A_log2.tsv"))
+#write_tsv(axi_WB_B1_log2, file.path(out_dir, "axi_WB_B1_log2.tsv"))
+#write_tsv(axi_PG_A_log2,  file.path(out_dir, "axi_PG_A_log2.tsv"))
+#write_tsv(axi_PG_B1_log2, file.path(out_dir, "axi_PG_B1_log2.tsv"))
+
 # Subset to common orthologs between AXG, AXP, AXI ------------------------
 
 # Load orthogroups

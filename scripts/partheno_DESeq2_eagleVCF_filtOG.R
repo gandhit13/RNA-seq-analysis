@@ -2022,10 +2022,9 @@ for (dir_label in names(dirs_to_annotate)) {
 # Tracks: gene density, repeat density, telomere density (TTAGG)
 # Note: need to load sco, standardise_dominance(), deseq2 results objects, cleaned counts df
 
-SIZES_DIR  <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked/windows1Mb/chr"
-GENE_DIR   <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked/windows1Mb/gene_density"
-REPEAT_DIR <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked/windows1Mb/repeat_density"
-TIDK_DIR   <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked/windows1Mb/tidk"
+SIZES_DIR  <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/chr/"
+GENE_DIR   <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/gene_density/"
+REPEAT_DIR <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/repeat_density"
 OUT_PLOT   <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/HEB_along_chr"
 
 # Build chromosome layout from .sizes file (true chr lengths from FAI)
@@ -2084,21 +2083,6 @@ load_repeat_density <- function(hap) {
              show_col_types = FALSE) %>%
     filter(str_detect(Chr, "^chr[0-9]")) %>%
     mutate(midpoint = (start + end) / 2)
-}
-
-
-# Load tidk telomere density TSV
-# window column = window end position in bp; midpoint = window - 500kb
-# Note: cum_pos is NOT added here - added inside plot_heb_with_tracks
-load_telomere_density <- function(hap) {
-  file.path(TIDK_DIR, hap, paste0(hap, "_telomeric_repeat_windows.tsv")) %>%
-    read_tsv(show_col_types = FALSE) %>%
-    rename(Chr = id) %>%           # rename "id" column from tidk output to "Chr"
-    filter(str_detect(Chr, "^chr[0-9]")) %>%
-    mutate(
-      total_repeats = forward_repeat_number + reverse_repeat_number, # add signal on both strands
-      midpoint      = window - 500000  # window = end pos, centre = end - 500kb
-    )
 }
 
 
@@ -2169,7 +2153,7 @@ prep_heb_plot_df <- function(legs_df, ovary_df, chr_layout) {
 
 
 # Step 3: Plot HEB panels for each tissue and three genomic tracks below
-plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, telo_df, title,
+plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, title,
                                  smooth_dat = NULL, smooth_colour = "black") {  
   combined  <- heb_plot_list$data
   chr_sizes <- heb_plot_list$chr_sizes
@@ -2180,8 +2164,7 @@ plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, telo_df, tit
   # filtered layout (which has recomputed offsets matching the HEB panels)
   gene_filt <- gene_df %>% filter(Chr %in% heb_chrs) %>% add_cum_pos(chr_sizes)
   repeat_filt <- repeat_df %>% filter(Chr %in% heb_chrs) %>% add_cum_pos(chr_sizes)
-  telo_filt <- telo_df %>% filter(Chr %in% heb_chrs) %>% add_cum_pos(chr_sizes)
-  
+
   # Genome-wide medians for gene and repeat tracks (computed after chr filtering)
   # Used as reference lines to highlight high/low density regions
   gene_median <- median(gene_filt$gene_count, na.rm = TRUE)
@@ -2311,17 +2294,15 @@ plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, telo_df, tit
                       smooth_dat = smooth_dat, smooth_colour = smooth_colour)
   p_ovary <- make_heb("Ovary", show_title = FALSE,
                       smooth_dat = smooth_dat, smooth_colour = smooth_colour)
-  p_gene   <- make_track(gene_filt,   gene_count,    "#009E73", "Gene\ncount",
+  p_gene   <- make_track(gene_filt,   gene_count,    "#009E73", "Gene\ndensity",
                          median_val = gene_median)
   p_repeat <- make_track(repeat_filt, frac_covered,  "#9370DB", "Repeat\nfraction",
                          median_val = repeat_median)
-  p_telo   <- make_track(telo_filt,   total_repeats, "#CC79A7", "Telomere\n(TTAGG)",
-                         median_val = NULL, bottom = TRUE)  # no median; telomere signal
-  
+
   # Stack panels using patchwork /
   # HEB panels are tall; track panels are smaller
-  (p_leg / p_ovary / p_gene / p_repeat / p_telo) +
-    plot_layout(heights = c(3, 3, 1.2, 1.2, 1.2))
+  (p_leg / p_ovary / p_gene / p_repeat) +
+    plot_layout(heights = c(3, 3, 1.2, 1.2))
 }
 
 
@@ -2332,11 +2313,9 @@ axg_B_layout  <- build_chr_layout("axg_B")
 
 axg_A1_genes   <- load_gene_density("axg_A1")
 axg_A1_repeats <- load_repeat_density("axg_A1")
-axg_A1_telo    <- load_telomere_density("axg_A1")
 
 axg_B_genes    <- load_gene_density("axg_B")
 axg_B_repeats  <- load_repeat_density("axg_B")
-axg_B_telo     <- load_telomere_density("axg_B")
 
 axg_A1_legs_all  <- get_all_coords_lfc(axg_vcf_legs,  axg_A1_vcf_counts, "axg_A1",   "Leg")
 axg_A1_ovary_all <- get_all_coords_lfc(axg_vcf_ovary, axg_A1_vcf_counts, "axg_A1",   "Ovary")
@@ -2346,9 +2325,9 @@ axg_B_ovary_all  <- get_all_coords_lfc(axg_vcf_ovary, axg_B_vcf_counts,  "axg_A3
 axg_A1_plot <- prep_heb_plot_df(axg_A1_legs_all, axg_A1_ovary_all, axg_A1_layout)
 axg_B_plot  <- prep_heb_plot_df(axg_B_legs_all,  axg_B_ovary_all,  axg_B_layout)
 
-p_axg_A1 <- plot_heb_with_tracks(axg_A1_plot, axg_A1_genes, axg_A1_repeats, axg_A1_telo,
+p_axg_A1 <- plot_heb_with_tracks(axg_A1_plot, axg_A1_genes, axg_A1_repeats,
                                  "AXG - HEB along chromosomes (A1 reference)")
-p_axg_B  <- plot_heb_with_tracks(axg_B_plot,  axg_B_genes,  axg_B_repeats,  axg_B_telo,
+p_axg_B  <- plot_heb_with_tracks(axg_B_plot,  axg_B_genes,  axg_B_repeats,
                                  "AXG - HEB along chromosomes (B reference)")
 
 ggsave(file.path(OUT_PLOT, "HEB_tracks_AXG_A1.pdf"), p_axg_A1, width = 16, height = 14, dpi = 600)
@@ -2361,12 +2340,10 @@ axp_A1_layout <- build_chr_layout("axp_A1")
 axp_B_layout  <- build_chr_layout("axp_B")
 
 axp_A1_genes   <- load_gene_density("axp_A1")
-axp_A1_repeats <- load_repeat_density("axp_A1")
-axp_A1_telo    <- load_telomere_density("axp_A1")
+axp_A1_repeats <- load_repeat_density("axp_A1_nounloc")
 
 axp_B_genes    <- load_gene_density("axp_B")
 axp_B_repeats  <- load_repeat_density("axp_B")
-axp_B_telo     <- load_telomere_density("axp_B")
 
 axp_A1_legs_all  <- get_all_coords_lfc(axp_WB_vcf_legs,  axp_A1_vcf_counts, "axp_A1", "Leg")
 axp_A1_ovary_all <- get_all_coords_lfc(axp_WB_vcf_ovary, axp_A1_vcf_counts, "axp_A1", "Ovary")
@@ -2376,9 +2353,9 @@ axp_B_ovary_all  <- get_all_coords_lfc(axp_WB_vcf_ovary, axp_B_vcf_counts,  "axp
 axp_A1_plot <- prep_heb_plot_df(axp_A1_legs_all, axp_A1_ovary_all, axp_A1_layout)
 axp_B_plot  <- prep_heb_plot_df(axp_B_legs_all,  axp_B_ovary_all,  axp_B_layout)
 
-p_axp_A1 <- plot_heb_with_tracks(axp_A1_plot, axp_A1_genes, axp_A1_repeats, axp_A1_telo,
+p_axp_A1 <- plot_heb_with_tracks(axp_A1_plot, axp_A1_genes, axp_A1_repeats,
                                  "AXP WB - HEB along chromosomes (A1 reference)")
-p_axp_B  <- plot_heb_with_tracks(axp_B_plot,  axp_B_genes,  axp_B_repeats,  axp_B_telo,
+p_axp_B  <- plot_heb_with_tracks(axp_B_plot,  axp_B_genes,  axp_B_repeats,
                                  "AXP WB - HEB along chromosomes (B reference)")
 
 ggsave(file.path(OUT_PLOT, "HEB_tracks_AXP_WB_A1.pdf"), p_axp_A1, width = 16, height = 14, dpi = 600)
@@ -2392,11 +2369,9 @@ axi_B1_layout <- build_chr_layout("axi_B1")
 
 axi_A_genes   <- load_gene_density("axi_A")
 axi_A_repeats <- load_repeat_density("axi_A")
-axi_A_telo    <- load_telomere_density("axi_A")
 
 axi_B1_genes   <- load_gene_density("axi_B1")
 axi_B1_repeats <- load_repeat_density("axi_B1")
-axi_B1_telo    <- load_telomere_density("axi_B1")
 
 axi_WB_A_legs_all  <- get_all_coords_lfc(axi_WB_vcf_legs,  axi_WB_A_vcf_counts,  "axi_A",  "Leg")
 axi_WB_A_ovary_all <- get_all_coords_lfc(axi_WB_vcf_ovary, axi_WB_A_vcf_counts,  "axi_A",  "Ovary")
@@ -2406,13 +2381,13 @@ axi_WB_B_ovary_all <- get_all_coords_lfc(axi_WB_vcf_ovary, axi_WB_B1_vcf_counts,
 axi_WB_A_plot <- prep_heb_plot_df(axi_WB_A_legs_all, axi_WB_A_ovary_all, axi_A_layout)
 axi_WB_B_plot <- prep_heb_plot_df(axi_WB_B_legs_all, axi_WB_B_ovary_all, axi_B1_layout)
 
-p_axi_WB_A <- plot_heb_with_tracks(axi_WB_A_plot, axi_A_genes, axi_A_repeats, axi_A_telo,
+p_axi_WB_A <- plot_heb_with_tracks(axi_WB_A_plot, axi_A_genes, axi_A_repeats,
                                    "AXI WB - HEB along chromosomes (A reference)")
-p_axi_WB_B <- plot_heb_with_tracks(axi_WB_B_plot, axi_B1_genes, axi_B1_repeats, axi_B1_telo,
+p_axi_WB_B <- plot_heb_with_tracks(axi_WB_B_plot, axi_B1_genes, axi_B1_repeats,
                                    "AXI WB - HEB along chromosomes (B1 reference)")
 
-#ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_WB_A.pdf"),  p_axi_WB_A, width = 16, height = 14, dpi = 600)
-#ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_WB_B1.pdf"), p_axi_WB_B, width = 16, height = 14, dpi = 600)
+ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_WB_A.pdf"),  p_axi_WB_A, width = 16, height = 14, dpi = 600)
+ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_WB_B1.pdf"), p_axi_WB_B, width = 16, height = 14, dpi = 600)
 
 
 ## AXI PG ----------------------------------------------------------------------
@@ -2426,13 +2401,13 @@ axi_PG_B_ovary_all <- get_all_coords_lfc(axi_PG_vcf_ovary, axi_PG_B1_vcf_counts,
 axi_PG_A_plot <- prep_heb_plot_df(axi_PG_A_legs_all, axi_PG_A_ovary_all, axi_A_layout)
 axi_PG_B_plot <- prep_heb_plot_df(axi_PG_B_legs_all, axi_PG_B_ovary_all, axi_B1_layout)
 
-p_axi_PG_A <- plot_heb_with_tracks(axi_PG_A_plot, axi_A_genes, axi_A_repeats, axi_A_telo,
+p_axi_PG_A <- plot_heb_with_tracks(axi_PG_A_plot, axi_A_genes, axi_A_repeats,
                                    "AXI PG - HEB along chromosomes (A reference)")
-p_axi_PG_B <- plot_heb_with_tracks(axi_PG_B_plot, axi_B1_genes, axi_B1_repeats, axi_B1_telo,
+p_axi_PG_B <- plot_heb_with_tracks(axi_PG_B_plot, axi_B1_genes, axi_B1_repeats,
                                    "AXI PG - HEB along chromosomes (B1 reference)")
 
-#ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_PG_A.pdf"),  p_axi_PG_A, width = 16, height = 14, dpi = 600)
-#ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_PG_B1.pdf"), p_axi_PG_B, width = 16, height = 14, dpi = 600)
+ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_PG_A.pdf"),  p_axi_PG_A, width = 16, height = 14, dpi = 600)
+ggsave(file.path(OUT_PLOT, "HEB_tracks_AXI_PG_B1.pdf"), p_axi_PG_B, width = 16, height = 14, dpi = 600)
 
 
 # 20. HEB smoothing along chromosomes ----------------------------------------
@@ -2523,35 +2498,33 @@ best_genes_per_fit <- 50
 best_max_gap_mb    <- 1
 
 lineages <- list(
-  list(axg_A1_plot,   axg_A1_genes,  axg_A1_repeats,  axg_A1_telo,  "axg_A"),
-  list(axg_B_plot,    axg_B_genes,   axg_B_repeats,   axg_B_telo,   "axg_B"),
-  #list(axp_A1_plot,   axp_A1_genes,  axp_A1_repeats,  axp_A1_telo,  "axp_WB_A"),
-  #list(axp_B_plot,    axp_B_genes,   axp_B_repeats,   axp_B_telo,   "axp_WB_B"),
-  list(axi_WB_A_plot, axi_A_genes,   axi_A_repeats,   axi_A_telo,   "axi_WB_A"),
-  list(axi_WB_B_plot, axi_B1_genes,  axi_B1_repeats,  axi_B1_telo,  "axi_WB_B"),
-  list(axi_PG_A_plot, axi_A_genes,   axi_A_repeats,   axi_A_telo,   "axi_PG_A"),
-  list(axi_PG_B_plot, axi_B1_genes,  axi_B1_repeats,  axi_B1_telo,  "axi_PG_B")
+  list(axg_A1_plot,   axg_A1_genes,  axg_A1_repeats,  "axg_A"),
+  list(axg_B_plot,    axg_B_genes,   axg_B_repeats,   "axg_B"),
+  list(axp_A1_plot,   axp_A1_genes,  axp_A1_repeats,  "axp_WB_A"),
+  list(axp_B_plot,    axp_B_genes,   axp_B_repeats,   "axp_WB_B"),
+  list(axi_WB_A_plot, axi_A_genes,   axi_A_repeats,   "axi_WB_A"),
+  list(axi_WB_B_plot, axi_B1_genes,  axi_B1_repeats,  "axi_WB_B"),
+  list(axi_PG_A_plot, axi_A_genes,   axi_A_repeats,   "axi_PG_A"),
+  list(axi_PG_B_plot, axi_B1_genes,  axi_B1_repeats,  "axi_PG_B")
 )
 
 for (lin in lineages) {
-  message("Processing ", lin[[5]], "...")
+  message("Processing ", lin[[4]], "...")
   p <- plot_heb_with_tracks(
     heb_plot_list = lin[[1]],
     gene_df       = lin[[2]],
     repeat_df     = lin[[3]],
-    telo_df       = lin[[4]],
-    title         = paste0(lin[[5]], " - LOESS (", best_genes_per_fit, " genes per fit)"),
+    title         = paste0(lin[[4]], " - LOESS (", best_genes_per_fit, " genes per fit)"),
     smooth_dat    = make_smooth_loess(lin[[1]],
                                       genes_per_fit = best_genes_per_fit,
                                       max_gap_mb    = best_max_gap_mb)
   )
-  ggsave(file.path(OUT_PLOT, paste0("HEB_loess_", lin[[5]], ".pdf")),
+  ggsave(file.path(OUT_PLOT, paste0("HEB_loess_", lin[[4]], ".pdf")),
          p, device = cairo_pdf, width = 16, height = 14, dpi = 600)
 }
 
 
-
-# 21. HEB with gene conversion track ---------------------------------------
+# 21. HEB with non reciprocal monophyly track ---------------------------------------
 
 
 # Get coordinates of removed OGs
@@ -2745,11 +2718,13 @@ plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, title,
       geom_col(aes(x = cum_pos, y = n_genes),
                fill = "#CC79A7", width = 9e5, alpha = 0.8) +
       x_scale + show_x +
-      labs(x = "Chromosome", y = "Gene conv.\n(n per Mb)") +
+      labs(x = "Chromosome", y = "Non-recip.\nmonophyly\n(n/Mb)") +
       base_theme_track +
-      theme(axis.text.y  = element_text(size = 7),
-            axis.text.x  = element_text(angle = 45, hjust = 1, size = 7),
-            panel.border = element_blank())
+      theme(axis.text.y   = element_text(size = 7),
+            axis.title.y  = element_text(size = 8, margin = margin(r = 4)),
+            axis.text.x   = element_text(angle = 45, hjust = 1, size = 7),
+            panel.border  = element_blank(),
+            plot.margin   = margin(t = 8, r = 5, b = 5, l = 5))
   }
   
   # ── Build panels ──────────────────────────────────────────────────────────
@@ -2766,7 +2741,7 @@ plot_heb_with_tracks <- function(heb_plot_list, gene_df, repeat_df, title,
   
   # Stack: HEB panels tall, genomic tracks small, gene conversion at bottom
   (p_leg / p_ovary / p_gene / p_repeat / p_gc) +
-    plot_layout(heights = c(3, 3, 1.2, 1.2, 0.8))
+    plot_layout(heights = c(3, 3, 1.2, 1.2, 1.1))
 }
 
 
@@ -2787,9 +2762,9 @@ p_axg_B_gc <- plot_heb_with_tracks(
   gc_df      = axg_B_gc
 )
 
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXG_A1.pdf"), p_axg_A1_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXG_A1.pdf"), p_axg_A1_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXG_B.pdf"),  p_axg_B_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXG_B.pdf"),  p_axg_B_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
 
 
@@ -2810,9 +2785,9 @@ p_axp_B_gc <- plot_heb_with_tracks(
   gc_df      = axp_B_gc
 )
 
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXP_WB_A1.pdf"), p_axp_A1_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXP_WB_A1.pdf"), p_axp_A1_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXP_WB_B.pdf"),  p_axp_B_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXP_WB_B.pdf"),  p_axp_B_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
 
 
@@ -2833,9 +2808,9 @@ p_axi_WB_B_gc <- plot_heb_with_tracks(
   gc_df      = axi_B1_gc
 )
 
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXI_WB_A.pdf"),  p_axi_WB_A_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXI_WB_A.pdf"),  p_axi_WB_A_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXI_WB_B.pdf"), p_axi_WB_B_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXI_WB_B.pdf"), p_axi_WB_B_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
 
 
@@ -2854,9 +2829,9 @@ p_axi_PG_B_gc <- plot_heb_with_tracks(
   gc_df      = axi_B1_gc
 )
 
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXI_PG_A.pdf"),  p_axi_PG_A_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXI_PG_A.pdf"),  p_axi_PG_A_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
-ggsave(file.path(OUT_PLOT, "HEB_geneconv_AXI_PG_B.pdf"), p_axi_PG_B_gc,
+ggsave(file.path(OUT_PLOT, "HEB_alltracks_AXI_PG_B.pdf"), p_axi_PG_B_gc,
        device = cairo_pdf, width = 16, height = 14, dpi = 600)
 
 
