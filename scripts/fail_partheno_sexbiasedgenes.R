@@ -203,7 +203,7 @@ genome_order <- c("axg_A1","axg_B","axp_A1","axp_B",
 
 
 
-# old ---------------------------------------------------------------------
+# OLD STUFF BELOW ---------------------------------------------------------------------
 
 # Subset to orthogroups with TPM in all haps & clitarchus
 ortho_complete <- ortho[

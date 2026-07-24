@@ -3275,6 +3275,14 @@ chitin_result <- build_go_group_matrix(
 )
 if (!is.null(chitin_result)) plot_go_group_heatmap(chitin_result, "chitin", OUT_HM)
 
+# Manually annotating some ovary genes - TO DO LATER
+
+## OG0007942 as "CAP_GLY"
+## OG0008927 as "RRM_1"
+## OG0013114 as "RRM_1"
+## OG0006905 as "BTB"
+
+
 
 
 
