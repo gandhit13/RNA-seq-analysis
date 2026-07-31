@@ -9,7 +9,6 @@ library(patchwork)
 setwd("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence")
 
 # ATTEMPTED BELOW SCRIPT WITH 500 BP AND 2000 BP PUTATIVE PROMOTER LENGTH
-# Note:  
 
 # Set directories -------------------------------------------------------------
 
@@ -494,9 +493,420 @@ for (ds in c("Unfiltered", "Filtered")) {
 
 
 
+# TRIAL WITH 200 bp -------------------------------------------------------
+
+
+#   1. Proximal vs distal window distances (test whether TSS-adjacent
+#      sequence shows a correlation the bulk 2000bp window doesn't)
+#   2. Indel divergence (rate + length), separate from substitution
+#      distance, since dist.dna(pairwise.deletion=TRUE) ignores gaps
+#      entirely and so carries zero indel information
+
+
+# --- Alignment files that passed alignment-quality QC 
+# (restrict both new analyses to the same clean, alignable set used for
+# the filtered K80 analysis, rather than the raw/unfiltered pairs)
+
+passing_files <- qc_table_filtered %>%
+  transmute(Lineage, OG, path = file.path(aligned_root, Lineage, glue("{OG}_aligned.fasta")))
+
+
+# 1. Proximal vs distal window distances
+# Promoter fastas are oriented 5'->3' relative to the gene (bedtools flank
+# -s + getfasta -s), so within each alignment the TSS-proximal end is the
+# LAST columns and the distal end is the FIRST columns, regardless of
+# strand. Double-check this on a couple of known +/- strand genes before
+# trusting it blindly.
+
+WINDOW_BP <- 200  # size of proximal/distal window to test; adjust as needed
+
+get_window_distances <- function(path, og, lineage, window_bp = WINDOW_BP) {
+  # read aln fasta
+  aln <- tryCatch(read.dna(path, format = "fasta"), error = function(e) NULL)
+  # if there aren't 2 seqences then skip
+  if (is.null(aln) || nrow(as.matrix(aln)) != 2) return(NULL)
+  
+  # convert alignment to character matrix and stores the two sequences separately
+  # matrix: rows are position and columns are nucleotide 
+  total_cols <- ncol(as.matrix(aln))
+  n <- min(window_bp, total_cols)
+  
+  # proximal = 200 bp of promoter aln closest to the gene's TSS
+  proximal_idx <- (total_cols - n + 1):total_cols
+  # distal = 200 bp farthest from the TSS i.e., near position ~2000bp (or ~500bp) 
+  distal_idx   <- 1:n
+  
+  get_dist_for <- function(idx) {
+    sub_aln <- aln[, idx]
+    tryCatch(
+      list(
+        p    = dist.dna(sub_aln, model = "raw",  pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
+        jc69 = dist.dna(sub_aln, model = "JC69", pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
+        k80  = dist.dna(sub_aln, model = "K80",  pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2]
+      ),
+      error = function(e) list(p = NA_real_, jc69 = NA_real_, k80 = NA_real_)
+    )
+  }
+  
+  prox  <- get_dist_for(proximal_idx)
+  dist_ <- get_dist_for(distal_idx)
+  
+  tibble(
+    OG = og, Lineage = lineage,
+    proximal_p = prox$p, proximal_jc69 = prox$jc69, proximal_k80 = prox$k80,
+    distal_p   = dist_$p, distal_jc69   = dist_$jc69, distal_k80   = dist_$k80
+  )
+}
+
+window_distances <- passing_files %>%
+  pmap_dfr(function(Lineage, OG, path) get_window_distances(path, OG, Lineage))
+
+head(window_distances)
+
+##write_tsv(window_distances, file.path(out_dir, "promoter_window_distances.tsv"))
+
+window_distances %>%
+  group_by(Lineage) %>%
+  summarise(
+    n = n(),
+    median_proximal_k80 = median(proximal_k80, na.rm = TRUE),
+    median_distal_k80   = median(distal_k80, na.rm = TRUE)
+  ) %>%
+  print()
+
+# reshape to long form: one row per OG x window(proximal/distal)
+window_merged <- window_distances %>%
+  pivot_longer(
+    cols = c(proximal_p, proximal_jc69, proximal_k80, distal_p, distal_jc69, distal_k80),
+    names_to = c("window", "metric"),
+    names_pattern = "(proximal|distal)_(.*)",
+    values_to = "distance"
+  ) %>%
+  filter(metric == "k80") %>%
+  inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
+  mutate(
+    abs_lfc = abs(log2FoldChange),
+    sig = !is.na(padj) & padj <= 0.05,
+    heb_category = if_else(sig, "Biased", "Unbiased") %>%
+      factor(levels = c("Unbiased", "Biased"))
+  )
+
+head(window_merged)
+
+# correlation, proximal vs distal, per population x tissue
+window_cor <- window_merged %>%
+  filter(!is.na(distance), !is.na(abs_lfc)) %>%
+  group_by(window, Lineage, Population, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(abs_lfc, distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, distance, method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  group_by(window) %>%
+  mutate(p_adj = p.adjust(p, method = "BH")) %>%
+  ungroup()
+
+print(window_cor)
+
+# HEB category comparison, proximal vs distal
+window_wilcox <- window_merged %>%
+  filter(!is.na(distance)) %>%
+  group_by(window, Lineage, Population, Tissue) %>%
+  mutate(heb_cat_clean = droplevels(heb_category)) %>%
+  summarise(
+    n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
+    wilcox_p = if (n_categories >= 2) {
+      tryCatch(wilcox.test(distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+    } else {
+      NA_real_
+    },
+    n_unbiased = sum(heb_cat_clean == "Unbiased"),
+    n_biased   = sum(heb_cat_clean == "Biased"),
+    .groups = "drop"
+  ) %>%
+  group_by(window) %>%
+  mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH")) %>%
+  ungroup()
+
+print(window_wilcox)
+
+# quick visual: proximal vs distal, faceted by population/tissue
+ggplot(window_merged, aes(x = abs_lfc, y = distance, color = heb_category)) +
+  geom_point(size = 1, alpha = 0.5) +
+  geom_smooth(method = "lm", se = TRUE, color = "#B0413E", linewidth = 0.7) +
+  facet_grid(window ~ Population + Tissue, scales = "free_y") +
+  scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
+  labs(x = "|log2 fold change| (A vs B)", y = glue("K80 distance ({WINDOW_BP}bp window)")) +
+  theme_bw(base_size = 11) +
+  theme(panel.grid = element_blank(), legend.position = "bottom",
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6))
+
+# 2. Indel divergence: event count + total length, per pair
+# dist.dna(..., pairwise.deletion = TRUE) drops every gap column, so the
+# k80/jc69/p distances computed earlier carry zero indel information.
+# This counts contiguous gap runs (indel events) in each sequence and
+# their total length, independent of the substitution-based metrics.
+
+compute_indel_stats <- function(path, og, lineage) {
+  aln <- tryCatch(read.dna(path, format = "fasta"), error = function(e) NULL)
+  if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+    return(tibble(OG = og, Lineage = lineage, n_indel_events = NA_integer_,
+                  indel_length_total = NA_integer_, indel_rate = NA_real_,
+                  indel_len_prop = NA_real_))
+  }
+  
+  # pulls 2 seqebces as character vectors
+  m <- as.character(as.matrix(aln))
+  seqA <- m[1, ]; seqB <- m[2, ]
+  aln_length <- length(seqA)
+  
+  # count contiguous gap runs (indels) and their total length
+  count_runs <- function(gap_vec) {
+    rl <- rle(gap_vec)
+    tibble(n = sum(rl$values), len = sum(rl$lengths[rl$values]))
+  }
+  
+  # a gap run in seqA = an insertion in seqB relative to seqA, and vice versa
+  # count both directions to get total indel burden for the pair
+  rA <- count_runs(seqA == "-")
+  rB <- count_runs(seqB == "-")
+  
+  n_indel_events     <- rA$n + rB$n
+  indel_length_total <- rA$len + rB$len
+  
+  tibble(
+    OG = og, Lineage = lineage,
+    n_indel_events = n_indel_events,
+    indel_length_total = indel_length_total,
+    indel_rate = n_indel_events / aln_length,          # indel events per aligned bp
+    indel_len_prop = indel_length_total / aln_length   # proportion of alignment that is indel sequence
+  )
+}
+
+indel_stats <- passing_files %>%
+  pmap_dfr(function(Lineage, OG, path) compute_indel_stats(path, OG, Lineage))
+
+head(indel_stats)
+
+indel_stats %>%
+  group_by(Lineage) %>%
+  summarise(
+    n = n(),
+    median_n_events = median(n_indel_events, na.rm = TRUE),
+    median_indel_len_prop = median(indel_len_prop, na.rm = TRUE)
+  ) %>%
+  print()
+
+ggplot(indel_stats, aes(x = indel_len_prop)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Indel length proportion of alignment", x = "indel_len_prop") +
+  theme_bw()
+
+# merge with HEB, same pattern as the k80 analysis
+indel_merged <- indel_stats %>%
+  inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
+  mutate(
+    abs_lfc = abs(log2FoldChange),
+    sig = !is.na(padj) & padj <= 0.05,
+    heb_category = if_else(sig, "Biased", "Unbiased") %>%
+      factor(levels = c("Unbiased", "Biased"))
+  )
+
+indel_cor <- indel_merged %>%
+  filter(!is.na(indel_len_prop), !is.na(abs_lfc)) %>%
+  group_by(Lineage, Population, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(abs_lfc, indel_len_prop, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, indel_len_prop, method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+
+print(indel_cor)
+
+indel_wilcox <- indel_merged %>%
+  filter(!is.na(indel_len_prop)) %>%
+  group_by(Lineage, Population, Tissue) %>%
+  mutate(heb_cat_clean = droplevels(heb_category)) %>%
+  summarise(
+    n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
+    wilcox_p = if (n_categories >= 2) {
+      tryCatch(wilcox.test(indel_len_prop ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+    } else {
+      NA_real_
+    },
+    n_unbiased = sum(heb_cat_clean == "Unbiased"),
+    n_biased   = sum(heb_cat_clean == "Biased"),
+    .groups = "drop"
+  ) %>%
+  mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH"))
+
+print(indel_wilcox)
 
 
 
+# TO DO: Motif-based promoter divergence analysis --------------------------------
+
+# Parses FIMO output for A and B haplotype promoters, computes motif
+# turnover (Jaccard) per OG, and tests correlation with HEB - same pattern as the k80/indel analyses.
+# Assumes heb_raw already exists (from promoter_divergence_HEB.R) and
+# run_fimo_promoters.sh has already been run.
+
+library(tidyverse)
+library(glue)
+
+prom_len <- 2000
+promdir  <- glue("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_{prom_len}bp")
+fimo_dir <- file.path(promdir, "fimo")
+sco_dir  <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence"
+out_dir  <- file.path(promdir, "outputs")
+lineages <- c("AXG", "AXP", "AXI")
+
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+
+# --- gene_id <-> OG lookup, reusing the SCO tables you already built for pairing ---
+sco_files <- c(AXG = "AXG_SCO_promoter.tsv", AXP = "AXP_SCO_promoter.tsv", AXI = "AXI_WB_SCO_promoter.tsv")
+
+load_sco_map <- function(lineage) {
+  read_tsv(file.path(sco_dir, sco_files[[lineage]]), show_col_types = FALSE) %>%
+    rename(OG = 1, geneA = 2, geneB = 3) %>%
+    mutate(Lineage = lineage) %>%
+    select(Lineage, OG, geneA, geneB)
+}
+
+sco_map <- map_dfr(lineages, load_sco_map)
+
+gene_to_og <- bind_rows(
+  sco_map %>% transmute(Lineage, OG, hap = "A", gene_id = geneA),
+  sco_map %>% transmute(Lineage, OG, hap = "B", gene_id = geneB)
+)
+
+
+# --- read FIMO hits for every lineage x haplotype ---
+read_fimo <- function(lineage, hap) {
+  path <- file.path(fimo_dir, glue("{lineage}_{hap}"), "fimo.tsv")
+  if (!file.exists(path)) {
+    message(glue("MISSING: {path}"))
+    return(NULL)
+  }
+  read_tsv(path, comment = "#", show_col_types = FALSE) %>%
+    filter(!is.na(motif_id)) %>%  # drop trailing blank rows some FIMO versions append
+    transmute(Lineage = lineage, hap = hap, gene_id = sequence_name,
+              motif_id, score, `p-value`, `q-value`)
+}
+
+fimo_hits <- expand_grid(lineage = lineages, hap = c("A", "B")) %>%
+  pmap_dfr(~ read_fimo(..1, ..2))
+
+write_tsv(fimo_hits, file.path(out_dir, "fimo_hits_raw.tsv"))
+
+fimo_hits_og <- fimo_hits %>%
+  inner_join(gene_to_og, by = c("Lineage", "hap", "gene_id"))
+
+
+# --- per-OG motif content, one set per haplotype copy ---
+motif_sets <- fimo_hits_og %>%
+  distinct(Lineage, OG, hap, motif_id) %>%
+  group_by(Lineage, OG, hap) %>%
+  summarise(motifs = list(unique(motif_id)), .groups = "drop")
+
+# --- Jaccard turnover per OG ---
+motif_divergence <- motif_sets %>%
+  pivot_wider(names_from = hap, values_from = motifs) %>%
+  filter(!map_lgl(A, is.null), !map_lgl(B, is.null)) %>%
+  mutate(
+    n_A = map_int(A, length),
+    n_B = map_int(B, length),
+    n_shared = map2_int(A, B, ~ length(intersect(.x, .y))),
+    n_union  = map2_int(A, B, ~ length(union(.x, .y))),
+    jaccard = if_else(n_union > 0, n_shared / n_union, NA_real_),
+    motif_turnover = 1 - jaccard
+  ) %>%
+  select(Lineage, OG, n_A, n_B, n_shared, n_union, jaccard, motif_turnover)
+
+write_tsv(motif_divergence, file.path(out_dir, "motif_divergence.tsv"))
+
+motif_divergence %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), median_jaccard = median(jaccard, na.rm = TRUE),
+            median_turnover = median(motif_turnover, na.rm = TRUE)) %>%
+  print()
+
+
+# --- optional finer metric: score divergence for motifs shared by both copies ---
+shared_motif_scores <- fimo_hits_og %>%
+  group_by(Lineage, OG, hap, motif_id) %>%
+  summarise(best_score = max(score), .groups = "drop") %>%
+  pivot_wider(names_from = hap, values_from = best_score, names_prefix = "score_") %>%
+  filter(!is.na(score_A), !is.na(score_B)) %>%
+  mutate(score_delta = abs(score_A - score_B))
+
+motif_score_divergence <- shared_motif_scores %>%
+  group_by(Lineage, OG) %>%
+  summarise(mean_score_delta = mean(score_delta), n_shared_motifs = n(), .groups = "drop")
+
+write_tsv(motif_score_divergence, file.path(out_dir, "motif_score_divergence.tsv"))
+
+
+# --- merge with HEB and test, same pattern as k80/indel analyses ---
+merged_motif <- motif_divergence %>%
+  left_join(motif_score_divergence, by = c("Lineage", "OG")) %>%
+  inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
+  mutate(
+    abs_lfc = abs(log2FoldChange),
+    sig = !is.na(padj) & padj <= 0.05,
+    heb_category = if_else(sig, "Biased", "Unbiased") %>%
+      factor(levels = c("Unbiased", "Biased"))
+  )
+
+motif_cor <- merged_motif %>%
+  filter(!is.na(motif_turnover), !is.na(abs_lfc)) %>%
+  group_by(Lineage, Population, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(abs_lfc, motif_turnover, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, motif_turnover, method = "spearman"))$p.value,
+    n   = n(), .groups = "drop"
+  ) %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+
+print(motif_cor)
+write_tsv(motif_cor, file.path(out_dir, "correlation_motif_turnover.tsv"))
+
+motif_wilcox <- merged_motif %>%
+  filter(!is.na(motif_turnover)) %>%
+  group_by(Lineage, Population, Tissue) %>%
+  mutate(heb_cat_clean = droplevels(heb_category)) %>%
+  summarise(
+    n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
+    wilcox_p = if (n_categories >= 2) {
+      tryCatch(wilcox.test(motif_turnover ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+    } else {
+      NA_real_
+    },
+    n_unbiased = sum(heb_cat_clean == "Unbiased"),
+    n_biased   = sum(heb_cat_clean == "Biased"),
+    .groups = "drop"
+  ) %>%
+  mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH"))
+
+print(motif_wilcox)
+write_tsv(motif_wilcox, file.path(out_dir, "wilcoxon_motif_turnover.tsv"))
+
+ggplot(merged_motif %>% filter(!is.na(motif_turnover)),
+       aes(x = heb_category, y = motif_turnover, color = heb_category)) +
+  geom_jitter(width = 0.15, alpha = 0.5, size = 1) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.4, fatten = 0, color = "black") +
+  facet_grid(Population ~ Tissue) +
+  scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4")) +
+  labs(x = NULL, y = "motif turnover (1 - Jaccard)") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "none", panel.grid = element_blank())
+
+ggsave(file.path(out_dir, "motif_turnover_by_heb_category.png"), width = 10, height = 8, dpi = 300)
 
 
 

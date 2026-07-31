@@ -927,12 +927,3 @@ ggsave("./sex_bias_cli/sexbias_log2TPM_male_head.pdf", plot = p_log2TPM_male_hea
 
 
 
-
-
-
-
-
-
-
-
-

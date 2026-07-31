@@ -3236,7 +3236,6 @@ plot_go_group_heatmap <- function(group_result, group_label, out_dir) {
 }
 
 
-
 ## f. Run analyses ----------------------------------------------------
 
 ribosome_result <- build_go_group_matrix(
@@ -3251,7 +3250,7 @@ muscle_result <- build_go_group_matrix(
 )
 if (!is.null(muscle_result)) plot_go_group_heatmap(muscle_result, "muscle", OUT_HM)
 
-oocyte_result <- build_go_group_matrix(S
+oocyte_result <- build_go_group_matrix(
   term_regex  = "oocyte|pole plasm",
   group_label = "oocyte"
 )
@@ -3281,6 +3280,370 @@ if (!is.null(chitin_result)) plot_go_group_heatmap(chitin_result, "chitin", OUT_
 ## OG0008927 as "RRM_1"
 ## OG0013114 as "RRM_1"
 ## OG0006905 as "BTB"
+
+
+# Quantifying repeatability of HEB per ortholog ---------------------------
+
+# Put DESeq2 results into one long df
+res_list <- list(
+  axg_legs     = axg_vcf_legs$res_df,
+  axg_ovary    = axg_vcf_ovary$res_df,
+  axp_legs     = axp_WB_vcf_legs$res_df,
+  axp_ovary    = axp_WB_vcf_ovary$res_df,
+  axi_WB_legs  = axi_WB_vcf_legs$res_df,
+  axi_WB_ovary = axi_WB_vcf_ovary$res_df,
+  axi_PG_legs  = axi_PG_vcf_legs$res_df,
+  axi_PG_ovary = axi_PG_vcf_ovary$res_df
+)
+
+heb_long <- imap_dfr(res_list, function(df, cond_name) {
+  df %>%
+    select(Orthogroup, log2FoldChange, padj) %>%   # just the columns we need
+    mutate(condition = cond_name)                   # tag which lineage x tissue this row came from
+}) %>%
+  mutate(
+    lineage = str_remove(condition, "_legs$|_ovary$"),           # pull out e.g. "axg" from "axg_legs"
+    tissue  = if_else(str_detect(condition, "_legs$"), "legs", "ovary")
+  )
+
+head(heb_long)
+table(heb_long$tissue, heb_long$lineage)
+
+
+# filter to ovary only, keep genes that were actually testable
+ovary_long <- heb_long %>%
+  filter(tissue == "ovary", !is.na(padj))
+
+# per gene: count significant lineages, and split by direction
+ovary_scores <- ovary_long %>%
+  mutate(
+    sig       = padj <= 0.05,                      # was it significant in this lineage?
+    direction = case_when(                          # which haplotype won, only if significant
+      !sig ~ NA_character_,
+      log2FoldChange > 0 ~ "A",
+      log2FoldChange < 0 ~ "B"
+    )
+  ) %>%
+  group_by(Orthogroup) %>%
+  summarise(
+    n_tested = n(),                                 # how many lineages had a valid test (max 4)
+    n_sig    = sum(sig, na.rm = TRUE),               # THE SCORE: how many lineages significant (0-4)
+    n_A_sig  = sum(direction == "A", na.rm = TRUE),
+    n_B_sig  = sum(direction == "B", na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+head(ovary_scores)
+table(ovary_scores$n_sig)   # how many genes fall at each score, 0-4
+#0    1    2    3    4 
+#3035 1034  390  180   53
+
+# legs:
+legs_long <- heb_long %>%
+  filter(tissue == "legs", !is.na(padj))
+
+legs_scores <- legs_long %>%
+  mutate(
+    sig       = padj <= 0.05,
+    direction = case_when(
+      !sig ~ NA_character_,
+      log2FoldChange > 0 ~ "A",
+      log2FoldChange < 0 ~ "B"
+    )
+  ) %>%
+  group_by(Orthogroup) %>%
+  summarise(
+    n_tested = n(),
+    n_sig    = sum(sig, na.rm = TRUE),
+    n_A_sig  = sum(direction == "A", na.rm = TRUE),
+    n_B_sig  = sum(direction == "B", na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+head(legs_scores)
+table(legs_scores$n_sig)
+#0    1    2    3    4 
+#3364  767  273  100   31 
+
+
+# turns n_sig / n_A_sig / n_B_sig into a simple repeatability label
+label_repeatability <- function(scores) {
+  scores %>%
+    mutate(
+      concordance  = pmax(n_A_sig, n_B_sig) / n_sig,     # 1 = always agrees, 0.5 = coin flip
+      majority_dir = if_else(n_A_sig >= n_B_sig, "A", "B"),
+      label = case_when(
+        n_sig == 0                    ~ "not significant",
+        n_sig == 1                    ~ "too few to test",      # only one chance, can't judge repeatability
+        n_sig >= 2 & concordance == 1 ~ paste0("repeatable-", majority_dir),
+        TRUE                          ~ "flips direction"        # significant 2+ times, but disagrees
+      )
+    )
+}
+
+ovary_scores <- label_repeatability(ovary_scores)
+legs_scores  <- label_repeatability(legs_scores)
+
+head(ovary_scores)
+head(legs_scores)
+
+table(ovary_scores$label)
+table(legs_scores$label)
+
+# for each n_sig level (2, 3, 4), compare observed fully-agreeing genes
+# against what a fair coin flip would predict
+test_repeatability <- function(scores) {
+  scores %>%
+    filter(n_sig >= 2) %>%
+    group_by(n_sig) %>%
+    summarise(
+      n_genes         = n(),                          # genes tested this many times
+      n_fully_agree   = sum(concordance == 1),         # genes where A/B agreed every time
+      .groups = "drop"
+    ) %>%
+    mutate(
+      expected_p     = 2 * 0.5^n_sig,                  # chance of full agreement under a fair coin
+      expected_count = n_genes * expected_p,           # how many we'd expect by chance alone
+      fold           = n_fully_agree / expected_count  # how many-fold more than expected
+    ) %>%
+    rowwise() %>%
+    mutate(p_value = binom.test(n_fully_agree, n_genes, p = expected_p, alternative = "greater")$p.value) %>%
+    ungroup() %>%
+    mutate(q_value = p.adjust(p_value, method = "BH"))
+}
+
+ovary_test <- test_repeatability(ovary_scores)
+legs_test  <- test_repeatability(legs_scores)
+
+print(ovary_test)
+print(legs_test)
+
+
+# GO enrichment on the 26 always-A, all-4-ovaries genes --------------------
+
+library(clusterProfiler)
+
+# Build an OG-level GO table: map each lineage's prefixed term2gene table
+# (gene = "lineage|geneID") back to Orthogroup via the sco table, then pool
+# across lineages, so GO terms are attached to Orthogroup, not individual genes.
+map_lineage_to_og <- function(term2gene_px, sco_col_A, sco_col_B) {
+  tg <- term2gene_px %>% mutate(geneID = sub("^[a-z]+\\|", "", gene))  # strip lineage prefix
+  geneA_to_og <- setNames(sco$Orthogroup, gsub("\\.t\\d+$", "", sco[[sco_col_A]]))
+  geneB_to_og <- setNames(sco$Orthogroup, gsub("\\.t\\d+$", "", sco[[sco_col_B]]))
+  gene_to_og  <- c(geneA_to_og, geneB_to_og)
+  tg %>%
+    mutate(Orthogroup = gene_to_og[geneID]) %>%
+    filter(!is.na(Orthogroup)) %>%
+    select(term, Orthogroup) %>%
+    distinct()
+}
+
+og_term2gene <- bind_rows(
+  map_lineage_to_og(go_axg_px$term2gene, "axg_A1", "axg_A3_B"),
+  map_lineage_to_og(go_axp_px$term2gene, "axp_A1", "axp_B"),
+  map_lineage_to_og(go_axi_px$term2gene, "axi_A",  "axi_B1")
+) %>%
+  distinct() %>%
+  rename(gene = Orthogroup)   # enricher() expects a column literally named "gene"
+
+og_term2name <- bind_rows(go_axg_px$term2name, go_axp_px$term2name, go_axi_px$term2name) %>%
+  distinct()
+
+# Foreground: the 26 (n_sig==4) + 94 (n_sig==3) genes, all fully agreeing on A;
+# background: every OG actually tested in ovary
+foreground_ogs <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-A" & ovary_scores$n_sig >= 3]
+background_ogs <- ovary_scores$Orthogroup[ovary_scores$n_tested > 0]
+
+cat("Foreground:", length(foreground_ogs), " | Background:", length(background_ogs), "\n")
+
+go_result <- enricher(
+  gene          = foreground_ogs,
+  universe      = background_ogs,
+  TERM2GENE     = og_term2gene,
+  TERM2NAME     = og_term2name,
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2,
+  pAdjustMethod = "BH",
+  minGSSize     = 5,     # raised slightly now that foreground is 120 genes
+  maxGSSize     = 200
+)
+
+if (is.null(go_result) || nrow(go_result@result) == 0) {
+  cat("No enrichment results - likely too few genes for any term to reach significance.\n")
+} else {
+  print(go_result@result %>% arrange(p.adjust) %>% head(20))
+}
+
+## repeatable A has: regulation of reproductive process, follicle cell of egg chamber stalk formation, 
+# pole plasm protein localization, fusome organization, 
+
+
+# GO enrichment on repeatable-B ovary genes (n_sig >= 3) --------------------
+
+ovary_scores %>%
+  filter(label == "repeatable-B") %>%
+  dplyr::count(n_sig)
+
+# Foreground: genes repeatably B-biased, significant in 3 or 4 of the 4 ovaries;
+# background: every OG actually tested in ovary (same background as the A run,
+# for a fair comparison between the two results)
+foreground_ogs_B <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-B" & ovary_scores$n_sig >= 3]
+background_ogs    <- ovary_scores$Orthogroup[ovary_scores$n_tested > 0]
+
+cat("Foreground (B):", length(foreground_ogs_B), " | Background:", length(background_ogs), "\n")
+
+go_result_B <- enricher(
+  gene          = foreground_ogs_B,
+  universe      = background_ogs,
+  TERM2GENE     = og_term2gene,
+  TERM2NAME     = og_term2name,
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2,
+  pAdjustMethod = "BH",
+  minGSSize     = 5,
+  maxGSSize     = 200
+)
+
+if (is.null(go_result_B) || nrow(go_result_B@result) == 0) {
+  cat("No enrichment results - likely too few genes for any term to reach significance.\n")
+} else {
+  print(go_result_B@result %>% arrange(p.adjust) %>% head(20))
+}
+
+# results: ribosome stuff and phototransduction stuff
+
+
+# GO enrichment on repeatable-A and repeatable-B genes in LEGS --------------
+# Same logic as the ovary version. Assumes og_term2gene / og_term2name
+# already built (from go_repeatable_A_ovary_n4.R) and legs_scores exists
+
+
+# first check how the legs repeatable-A/B genes split by n_sig,
+# same as we did for ovary, so we know what we're pooling
+legs_scores %>% filter(label == "repeatable-A") %>% dplyr::count(n_sig)
+legs_scores %>% filter(label == "repeatable-B") %>% dplyr::count(n_sig)
+
+# background: every OG actually tested in legs
+background_ogs_legs <- legs_scores$Orthogroup[legs_scores$n_tested > 0]
+
+## Repeatable-A in legs 
+foreground_ogs_legs_A <- legs_scores$Orthogroup[legs_scores$label == "repeatable-A" & legs_scores$n_sig >= 3]
+cat("Foreground (legs, A):", length(foreground_ogs_legs_A),
+    " | Background:", length(background_ogs_legs), "\n")
+
+go_result_legs_A <- enricher(
+  gene          = foreground_ogs_legs_A,
+  universe      = background_ogs_legs,
+  TERM2GENE     = og_term2gene,
+  TERM2NAME     = og_term2name,
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2,
+  pAdjustMethod = "BH",
+  minGSSize     = 5,
+  maxGSSize     = 200
+)
+
+if (is.null(go_result_legs_A) || nrow(go_result_legs_A@result) == 0) {
+  cat("No enrichment results (legs, A) - likely too few genes.\n")
+} else {
+  print(go_result_legs_A@result %>% arrange(p.adjust) %>% head(20))
+}
+## random biochemical reactions and ribo
+
+## Repeatable-B in legs 
+
+foreground_ogs_legs_B <- legs_scores$Orthogroup[legs_scores$label == "repeatable-B" & legs_scores$n_sig >= 3]
+cat("Foreground (legs, B):", length(foreground_ogs_legs_B),
+    " | Background:", length(background_ogs_legs), "\n")
+
+go_result_legs_B <- enricher(
+  gene          = foreground_ogs_legs_B,
+  universe      = background_ogs_legs,
+  TERM2GENE     = og_term2gene,
+  TERM2NAME     = og_term2name,
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2,
+  pAdjustMethod = "BH",
+  minGSSize     = 5,
+  maxGSSize     = 200
+)
+
+if (is.null(go_result_legs_B) || nrow(go_result_legs_B@result) == 0) {
+  cat("No enrichment results (legs, B) - likely too few genes.\n")
+} else {
+  print(go_result_legs_B@result %>% arrange(p.adjust) %>% head(20))
+}
+
+## behavioural response and ribo 
+
+
+
+# Cross-tissue comparison: ovary vs legs repeatable-A/B ---------------------
+
+## 1. Gene-level overlap: is it the SAME genes repeatable in both tissues?
+
+# repeatable-A/B gene lists per tissue (n_sig >= 3, as used for GO above)
+ovary_A <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-A" & ovary_scores$n_sig >= 3]
+ovary_B <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-B" & ovary_scores$n_sig >= 3]
+legs_A  <- legs_scores$Orthogroup[legs_scores$label == "repeatable-A" & legs_scores$n_sig >= 3]
+legs_B  <- legs_scores$Orthogroup[legs_scores$label == "repeatable-B" & legs_scores$n_sig >= 3]
+
+cat("A-biased: shared in both tissues =", length(intersect(ovary_A, legs_A)),
+    " | ovary-only =", length(setdiff(ovary_A, legs_A)),
+    " | legs-only =",  length(setdiff(legs_A, ovary_A)), "\n")
+# A-biased: shared in both tissues = 25  | ovary-only = 95  | legs-only = 44 
+
+cat("B-biased: shared in both tissues =", length(intersect(ovary_B, legs_B)),
+    " | ovary-only =", length(setdiff(ovary_B, legs_B)),
+    " | legs-only =",  length(setdiff(legs_B, ovary_B)), "\n")
+# B-biased: shared in both tissues = 13  | ovary-only = 68  | legs-only = 30 
+
+
+# worth checking: does any gene flip direction between tissues?
+# (repeatable-A in ovary but repeatable-B in legs, or vice versa)
+cat("Flip A(ovary)->B(legs):", length(intersect(ovary_A, legs_B)), "\n")
+cat("Flip B(ovary)->A(legs):", length(intersect(ovary_B, legs_A)), "\n")
+
+
+## 2. GO comparison: same functional categories in both tissues, or different? --
+# shared background: OGs tested in EITHER tissue (fair common universe)
+background_both <- union(
+  ovary_scores$Orthogroup[ovary_scores$n_tested > 0],
+  legs_scores$Orthogroup[legs_scores$n_tested > 0]
+)
+
+groups <- list(
+  Ovary_A = ovary_A,
+  Ovary_B = ovary_B,
+  Legs_A  = legs_A,
+  Legs_B  = legs_B
+)
+
+cc_cross_tissue <- compareCluster(
+  geneClusters  = groups,
+  fun           = "enricher",
+  TERM2GENE     = og_term2gene,
+  TERM2NAME     = og_term2name,
+  universe      = background_both,
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2,
+  pAdjustMethod = "BH",
+  minGSSize     = 5,
+  maxGSSize     = 200
+)
+
+
+dotplot(cc_cross_tissue, showCategory = 15) +
+  ggtitle("GO enrichment: repeatable A/B genes, ovary vs legs")
+
+View(cc_cross_tissue@compareClusterResult)
+## all ribo
+
+
+
+
+
+
 
 
 
