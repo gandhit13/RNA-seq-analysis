@@ -1,13 +1,22 @@
-# Setup ----------------------------------------------------------------------
+# 1. Setup ----------------------------------------------------------------------
+
+setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG")
 
 library(tidyverse)
 library(lme4)
 library(lmerTest)
 library(sjPlot)
 library(emmeans)
+library(broom.mixed)
+library(performance)
+library(see)
+library(predictmeans)
+library(ggplot2)
 
+# DESeq2 results directory 
 deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts"
 
+# Populations for HEB analysis
 populations <- tribble(
   ~Lineage, ~deseq2_prefix,
   "AXG",    "axg",
@@ -16,9 +25,11 @@ populations <- tribble(
   "AXI",    "axi_PG"
 )
 
+# Tissues for HEB analysis
 tissues <- c("legs", "ovary")
 
-# Load DESeq2 results ----------------------------------------------------------
+
+# 2. Load DESeq2 results ----------------------------------------------------------
 
 load_deseq2_results <- function(lineage, prefix, tissue) {
   path <- file.path(deseq2_dir, glue::glue("{prefix}_vcf_{tissue}_res_df.csv"))
@@ -30,7 +41,7 @@ load_deseq2_results <- function(lineage, prefix, tissue) {
   
   read_csv(path, show_col_types = FALSE) %>%
     rename(OG = 1) %>%
-    select(OG, log2FoldChange, padj, dominance, baseMean) %>%
+    select(OG, log2FoldChange, padj, dominance, baseMean, lfcSE) %>%
     mutate(Lineage = lineage, Population = prefix, Tissue = tissue)
 }
 
@@ -42,7 +53,7 @@ heb_raw <- populations %>%
 head(heb_raw)
 dim(heb_raw)
 
-# Derive HEB magnitude and dominance direction --------------------------------
+# 3. Filter to HEB genes ----------------------------------------------------------
 
 heb <- heb_raw %>%
   mutate(
@@ -57,9 +68,14 @@ heb <- heb_raw %>%
       dominance == "Nondominant"  ~ "Nondominant",
       TRUE ~ NA_character_
     )
+  ) %>% filter(significant == TRUE) %>% 
+  # Population and tissue need to be factors for predictmeans
+  mutate(
+    Population = as.factor(Population),
+    Tissue = as.factor(Tissue)
   )
 
-dim(heb)
+dim(heb) #4303   11
 head(heb)
 
 heb %>% dplyr::count(Population, Tissue, dominance)
@@ -67,83 +83,301 @@ heb %>% dplyr::count(Population, Tissue, dominance)
 # ortholog coverage
 heb %>% dplyr::count(OG) %>% dplyr::count(n)
 
-# Exploratory plot: HEB magnitude distribution --------------------------------
 
-ggplot(heb, aes(HEB_mag, fill = significant)) +
-  geom_histogram(bins = 60, alpha = 0.6, position = "identity")
+# 4. Explore data ------------------------------------------------------------
 
-# Model 1: raw HEB_mag, all genes (exploratory / diagnostic) ------------------
+# Distribution of HEB (response variable)
+ggplot(heb, aes(x = HEB_mag)) + geom_histogram(bins = 100) + facet_wrap(~ direction)
 
-m <- lmer(HEB_mag ~ Population * Tissue + (1 | OG), data = heb)
+# Skew of HEB magnitude (right-skewed because few genes will be highly expressed)
+heb %>%
+  summarise(mean = mean(HEB_mag), median = median(HEB_mag), 
+            sd = sd(HEB_mag), skew = e1071::skewness(HEB_mag))
 
-plot(m)                     # residuals vs fitted — check for fan/funnel shape
-qqnorm(resid(m)); qqline(resid(m))
-summary(m)
+# Group sizes
+heb %>% dplyr::count(Population, Tissue, direction)
+heb %>% dplyr::count(Lineage, Population)
 
-# Filter to significant (biased) genes only -----------------------------------
+# HEB variance between populations and tissues as box plot
+ggplot(heb, aes(x = Population, y = HEB_mag, fill = direction)) +
+  geom_boxplot() +
+  facet_wrap(~ Tissue)
 
-heb_biased <- heb %>% filter(significant == TRUE)
-
-# Model 2: raw HEB_mag, significant genes only --------------------
-
-m2 <- lmer(HEB_mag ~ Population * Tissue + (1 | OG), data = heb_biased)
-
-summary(m2)
-plot(m2)
-qqnorm(resid(m2)); qqline(resid(m2))
-
-# inspect worst-fit observations
-heb_biased <- heb_biased %>%
-  mutate(resid_m2 = resid(m2))
-
-heb_biased %>%
-  arrange(desc(abs(resid_m2))) %>%
-  select(OG, Population, Tissue, HEB_mag, resid_m2) %>%
-  head(15)
-
-# Model 3: log2 version (matches log2FoldChange scale used elsewhere) --------
-
-heb_biased <- heb_biased %>%
-  mutate(log2_HEB_mag = log2(HEB_mag + 1))  
-
-m3_log2 <- lmer(log2_HEB_mag ~ Population * Tissue + (1 | OG), data = heb_biased)
-
-summary(m3_log2)
-qqnorm(resid(m3_log2)); qqline(resid(m3_log2))
-
-# Model 4: add dominance direction as a third factor --------------------------
-
-m4 <- lmer(log2(HEB_mag + 1) ~ Population * Tissue * direction + (1 | OG),
-           data = heb_biased)
-
-summary(m4)
-plot(m4)
-qqnorm(resid(m4)); qqline(resid(m4))
+# How many OGs shared across population/tissue combos
+heb %>% dplyr::count(OG) %>% dplyr::count(n) ## majority are in 1-4 pop x tissue combinations, only 10 orthologs shared in all 8 groups
 
 
-# Marginal means via emmeans --------------------------------------------------
+# 5. Modelling HEB magnitude without HEB direction ----------------------------------------------
 
-# estimated marginal means for every Population x Tissue cell (log2 scale)
-emm_pt <- emmeans(m3_log2, ~ Population * Tissue)
-emm_pt
+# Fixed effects: Pop, tissue
+# Random effects: OG (random intercept)
+m0_lme4 <- lme4::lmer(HEB_mag ~ Population + Tissue + (1|OG), data = heb)
+m0_lmerTest <- lmerTest::lmer(HEB_mag ~ Population + Tissue + (1|OG), data = heb) 
 
-# back-transform manually (type="response" won't handle the +1 offset correctly)
-emm_pt_df <- as.data.frame(emm_pt) %>%
-  mutate(
-    HEB_mag_est   = 2^emmean - 1,
-    HEB_mag_lower = 2^lower.CL - 1,
-    HEB_mag_upper = 2^upper.CL - 1
-  )
-emm_pt_df
+coefficients(m0_lme4) # shows different intercepts for each OG which is the predicted HEB_mag for reference group (axg leg)
+## population and tissue coefficients are then added to this baseline
 
-# pairwise comparisons
-pairs(emmeans(m3_log2, ~ Population | Tissue))   # populations compared within each tissue
-pairs(emmeans(m3_log2, ~ Tissue | Population))   # tissues compared within each population
+icc(m0_lme4) # proportion of between-group (aka between OG) variance = 62% ; residual variance (within OG) = 48%
+summary(m0_lme4)
+summary(m0_lmerTest) # same estimates, now with Satterthwaite df + p-values
+check_model(m0_lmerTest, check = c("linearity", "homogeneity", "qq", "outliers"))
 
-# Marginal means for the direction model (m4) ---------------------------------
 
-emm_m4 <- emmeans(m4, ~ direction | Population * Tissue)
-emm_m4
+# Fixed effects: Pop, tissue, pop x tissue interactions
+# Random effects: OG (random intercept)
+m1_lme4 <- lme4::lmer(HEB_mag ~ Population * Tissue + (1|OG), data = heb)
+m1_lmerTest <- lmerTest::lmer(HEB_mag ~ Population * Tissue + (1|OG), data = heb)
+
+icc(m1_lme4)
+summary(m1_lme4)
+summary(m1_lmerTest)
+check_model(m1_lmerTest, check = c("linearity", "homogeneity", "qq", "outliers"))
+
+
+# Fixed effects: Pop, tissue
+# Random effects: OG (random intercept)
+# Confounder: log10(baseMean) which is the avg normalized read count for the gene
+## used log10 scale because baseMean is right skewed and log10 makes it more gaussian-like
+## low read counts will have noisier log2FC estimates, so including it models "some of the HEB_mag is noise/artefact from variation in counts, not biologically driven"
+## we need this because axi_WB has fewer orthologs than the other populations
+m0_bm_lme4 <- lme4::lmer(HEB_mag ~ Population + Tissue + log10(baseMean) + (1|OG), data = heb)
+m0_bm_lmerTest <- lmerTest::lmer(HEB_mag ~ Population + Tissue + log10(baseMean) + (1|OG), data = heb)
+
+icc(m0_bm_lme4)
+summary(m0_bm_lme4)
+summary(m0_bm_lmerTest)
+check_model(m0_bm_lmerTest, check = c("linearity", "homogeneity", "qq", "outliers"))
+
+
+# Fixed effects: Pop, tissue, pop x tissue interactions
+# Random effects: OG (random intercept)
+# Confounder: log10(baseMean) which is the avg normalized read count for the gene
+m1_bm_lme4 <- lme4::lmer(HEB_mag ~ Population * Tissue + log10(baseMean) + (1 | OG), data = heb)
+m1_bm_lmerTest <- lmerTest::lmer(HEB_mag ~ Population * Tissue + log10(baseMean) + (1 | OG), data = heb)
+
+icc(m1_bm_lme4) # proportion of variance between OG drops to 50% here
+summary(m1_bm_lme4)
+summary(m1_bm_lmerTest)
+check_model(m1_bm_lmerTest, check = c("linearity", "homogeneity", "qq", "outliers"))
+
+
+## a. Comparing models ----------------------------------------------------------
+
+### With LRT (anova) ------------------------------------
+
+# Adding Population*Tissue interactions as fixed effect
+anova(m1_lme4, m0_lme4) 
+## adding param doesn't improve model fit
+
+
+# Adding log10(baseMean) confounder as fixed effect
+anova(m0_bm_lme4, m0_lme4)
+anova(m1_bm_lme4, m1_lme4) 
+## adding pop x tissue interaction parameter does improve model fit
+
+
+### With SS type (anova) -----------------------------------
+
+# anova divides the variation among the fixed effects
+## SS type 1: order in which SS for fixed effects does not matter for balanced model design
+## SS type 2: order of fixed effects matters for unbalanced design (here, axi_WB has fewer OG so the design is unbalanced)
+
+anova(m1_bm_lmerTest, type = 2)
+anova(m0_bm_lmerTest, type = 2)
+
+
+### With AIC/BIC -------------------------------------------
+
+# AIC/BIC are only comparable between models on the same response scale (here, HEB_mag)
+# Lower AIC/BIC = better trade-off of fit vs. complexity.
+model_comparison <- tibble(
+  Model = c("m0 (Pop+Tissue)", "m1 (Pop*Tissue)",
+            "m0_bm (Pop+Tissue+baseMean)", "m1_bm (Pop*Tissue+baseMean)"),
+  AIC   = c(AIC(m0_lme4), AIC(m1_lme4), AIC(m0_bm_lme4), AIC(m1_bm_lme4)),
+  BIC   = c(BIC(m0_lme4), BIC(m1_lme4), BIC(m0_bm_lme4), BIC(m1_bm_lme4))
+)
+model_comparison
+## lower AIC/BIC for the baseMean-adjusted models confirms the LRT result above
+## Pop x tissue interation doesn't add much to variance
+
+
+## b. Variance components ----------------------------------------------------------
+
+# OG variance = between-gene variance 
+# Residual variance = within-gene variance
+
+VarCorr(m0_bm_lme4) ## 50% of variance leftover from Pop/Tissue/baseMean is due to between-OG variance
+icc(m0_bm_lme4)
+
+
+## c. ANOVA table ------------------------------------------------------------------
+anova(m0_bm_lmerTest, type = 2)
+
+### d. emmeans ---------------------------------------------------------------------
+# computes each group's model-adjusted mean HEB_mag and runs pairwise contrasts between levels
+
+# Population has 4 levels -> 6 pairwise comparisons -> Tukey adjustment controls family-wise error rate without Bonferroni's over-conservatism
+em_pop <- emmeans(m0_bm_lme4, ~ Population)
+em_pop                       # estimated marginal means + CIs, one per population
+pairs(em_pop, adjust = "tukey")   # all pairwise comparisons, Tukey-adjusted p-values
+
+# Tissue: 2 levels -> only 1 comparison -> no adjustment needed
+em_tissue <- emmeans(m0_bm_lme4, ~ Tissue)
+em_tissue
+pairs(em_tissue)
+
+# Tidy versions for reporting in text/tables (via broom)
+tidy_em_pop    <- broom::tidy(em_pop, conf.int = TRUE)
+tidy_pairs_pop <- broom::tidy(pairs(em_pop, adjust = "tukey"), conf.int = TRUE)
+tidy_em_pop
+tidy_pairs_pop
+
+# Plot estimated marginal means with 95% CIs
+plot(em_pop, comparisons = TRUE) + theme_bw()
+plot(em_tissue, comparisons = TRUE) + theme_bw()
+
+
+## e. Reporting plots and stats for the manuscript --------------------------------------
+
+# --- Full diagnostic panel for the final model (supplementary figure) ---
+pdf("check_model_m0_bm.pdf", width = 10, height = 20)
+print(check_model(m0_bm_lme4))
+dev.off()
+
+# --- Coefficient / forest plot (main text figure candidate) ---
+sjPlot::plot_model(m0_bm_lmerTest, show.values = TRUE, value.offset = 0.3) +
+  theme_bw()
+
+# --- Model summary table (manuscript-ready HTML/Word table, includes ICC) ---
+sjPlot::tab_model(m0_bm_lmerTest,
+                  show.re.var = TRUE,
+                  show.icc = TRUE,
+                  dv.labels = "HEB magnitude (|log2FoldChange|)")
+
+# --- Observed vs fitted values, faceted by direction, coloured by Tissue ---
+ggplot(augment(m0_bm_lme4), aes(x = Population, y = HEB_mag, colour = Tissue)) +
+  facet_wrap(~ direction) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15)) +
+  stat_summary(aes(y = .fitted), fun = mean, geom = "point", size = 3,
+               position = position_dodge(width = 0.6)) +
+  theme_bw()
+
+# --- Random effect (OG) caterpillar plot -- supplementary figure showing
+#     the spread of gene-specific intercepts underlying the ICC result ---
+sjPlot::plot_model(m0_bm_lme4, type = "re", sort.est = "(Intercept)",
+                   facet.grid = FALSE, show.values = FALSE) +
+  theme_bw() +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+
+
+# 6. Gamma GLMM (accounts for right-skew / mean-variance coupling in HEB_mag) ----
+
+# Gaussian lmer models (Section 5) showed persistent linearity/homogeneity/QQ
+# violations even after adding log10(baseMean) -- the issue is the response
+# distribution shape itself (right-skewed, variance grows with the mean), not
+# just the baseMean confound. A Gamma GLMM with a log link models that
+# mean-variance relationship directly instead of assuming constant variance.
+
+## a. Fit the model ---------------------------------------------------------------
+
+# Assumes that the response follows a Gamma distribution, not Gaussian distribution
+# link = "log" works on the log of the predicted mean internally
+m0_bm_gamma <- glmer(HEB_mag ~ Population + Tissue + direction + log10(baseMean) + (1 | OG),
+                     family = Gamma(link = "log"), data = heb,
+                     control = glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 2e5)))
+
+summary(m0_bm_gamma)
+
+# Check any convergence warning is a false alarm (relative gradient near zero)
+relgrad <- with(m0_bm_gamma@optinfo$derivs, solve(Hessian, gradient))
+max(abs(relgrad))   # << 0.001 confirms the fit is fine despite any warning
+
+
+## b. Model diagnostics ------------------------------------------------------------
+
+check_model(m0_bm_gamma, check = c("qq", "homogeneity", "pp_check"))
+check_model(m0_bm_gamma)   # full panel for supplementary figure
+
+# Recurring high-leverage genes -- worth inspecting individually
+# (see earlier discussion: mix of one strong true-biology candidate and
+# several low-baseMean/high-lfcSE genes consistent with expected noise)
+heb %>% dplyr::slice(c(2739, 3593, 1951, 3592, 4062, 584, 3896)) %>%
+  dplyr::select(OG, Population, Tissue, direction, HEB_mag, baseMean, lfcSE)
+
+
+## c. Variance components ----------------------------------------------------------
+
+VarCorr(m0_bm_gamma)
+icc(m0_bm_gamma)   # OG's share of variance not explained by fixed effects
+
+
+## d. ANOVA table -------------------------------------------------------------------
+
+# lmerTest's Satterthwaite anova() doesn't apply to GLMMs. car::Anova(type=2)
+# gives Wald chi-square tests, still Type II (order-independent) for the
+# unbalanced design.
+library(car)
+Anova(m0_bm_gamma, type = 2)
+
+
+## e. Estimated marginal means + pairwise comparisons (emmeans) --------------------
+
+# type = "response" back-transforms from the log link to the original HEB_mag
+# scale (fold-differences) -- contrasts are still computed correctly on the
+# log scale internally, just displayed back-transformed.
+
+em_pop <- emmeans(m0_bm_gamma, ~ Population, type = "response")
+em_pop
+pairs(em_pop, adjust = "tukey")
+
+em_tissue <- emmeans(m0_bm_gamma, ~ Tissue, type = "response")
+em_tissue
+pairs(em_tissue)
+
+em_direction <- emmeans(m0_bm_gamma, ~ direction, type = "response")
+em_direction
+pairs(em_direction)
+
+tidy_em_pop    <- broom::tidy(em_pop, conf.int = TRUE)
+tidy_pairs_pop <- broom::tidy(pairs(em_pop, adjust = "tukey"), conf.int = TRUE)
+tidy_em_pop
+tidy_pairs_pop
+
+
+## f. Reporting plots ----------------------------------------------------------------
+
+# Estimated marginal means with comparison arrows (main text figure candidate)
+plot(em_pop, comparisons = TRUE) + theme_bw()
+plot(em_tissue, comparisons = TRUE) + theme_bw()
+plot(em_direction, comparisons = TRUE) + theme_bw()
+
+# Coefficient / forest plot -- exponentiated by default for a log-link glmer,
+# giving multiplicative effects directly
+sjPlot::plot_model(m0_bm_gamma, show.values = TRUE, value.offset = 0.3) +
+  theme_bw()
+
+# Manuscript-ready model summary table (includes ICC, exponentiated estimates)
+sjPlot::tab_model(m0_bm_gamma,
+                  show.re.var = TRUE,
+                  show.icc = TRUE,
+                  dv.labels = "HEB magnitude (|log2FoldChange|)")
+
+# Observed vs fitted, faceted by direction, coloured by Tissue
+ggplot(broom.mixed::augment(m0_bm_gamma), aes(x = Population, y = HEB_mag, colour = Tissue)) +
+  facet_wrap(~ direction) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15)) +
+  stat_summary(aes(y = .fitted), fun = mean, geom = "point", size = 3,
+               position = position_dodge(width = 0.6)) +
+  theme_bw()
+
+# Random effect (OG) caterpillar plot -- spread of gene-specific baselines
+sjPlot::plot_model(m0_bm_gamma, type = "re", sort.est = "(Intercept)",
+                   facet.grid = FALSE, show.values = FALSE) +
+  theme_bw() +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+
 
 
 
