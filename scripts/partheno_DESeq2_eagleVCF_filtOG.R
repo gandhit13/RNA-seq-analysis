@@ -79,7 +79,7 @@ axi_PG_A_mat  <- make_count_matrix(axi_PG_A_vcf_counts)
 axi_PG_B1_mat <- make_count_matrix(axi_PG_B1_vcf_counts)
 
 
-# 4. Load single-copy orthologs between AXP, AXG, AXI -----------------------------------------
+# 4. Load single-copy orthologs between AXP, AXG, AXI ------------------------------
 
 sco <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axg_axp_axi_allhaps.tsv",
                   delim = "\t") %>%
@@ -90,14 +90,13 @@ cat("SCO dimensions:", dim(sco), "\n") #8807
 colnames(sco)
 
 
-# 5. Subset counts to SCO genes ----------------------------------------------
+# 5. Subset counts to SCO genes ---------------------------------------------------
 
 # Define sample cols
 axg_sample_cols    <- grep("^AXG-",     colnames(axg_A1_vcf_counts),    value = TRUE)
 axp_WB_sample_cols <- grep("^AXP-WB-",  colnames(axp_A1_vcf_counts),    value = TRUE)
 axi_WB_sample_cols <- grep("^AXI-WB-",  colnames(axi_WB_A_vcf_counts),  value = TRUE)
 axi_PG_sample_cols <- grep("^AXI-PG-",  colnames(axi_PG_A_vcf_counts),  value = TRUE)
-
 
 # Function to subset
 subset_to_sco <- function(counts_df, sco_df, sco_col, sample_cols) {
@@ -136,6 +135,7 @@ common_ogs_vcf <- Reduce(intersect, list(
   axi_PG_A_sco$Orthogroup,  axi_PG_B1_sco$Orthogroup
 ))
 cat("Common SCO orthogroups AXG + AXP_WB + AXI:", length(common_ogs_vcf), "\n") #7526
+writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_unfilteredOG.txt"))
 
 
 # 7. Filter OGs flagged as non-monophyletic in gene trees -----------------------

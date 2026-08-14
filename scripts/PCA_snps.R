@@ -10,7 +10,12 @@ library(RColorBrewer)
 library(ggrepel)
 
 
-# 2. Load counts from Eagle-VCF to get gene coordinates ---------------------
+# 2. PCA using Eagle VCF files --------------------------------------------
+
+
+
+
+## a. Load counts from Eagle-VCF to get gene coordinates ---------------------
 
 COUNT_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
 
@@ -36,7 +41,7 @@ cat("Coord rows — AXG:", nrow(coords_axg_A1),
 # Coord rows — AXG: 32582 AXP: 31413 AXI: 33403 AXX: 32003
 
 
-# 3. Load SCO between AXP, AXG, AXI, AXX ------------------------------------
+## b. Load SCO between AXP, AXG, AXI, AXX ------------------------------------
 
 sco <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_comparison2_allhaps.tsv",
                   delim = "\t") %>%
@@ -48,7 +53,7 @@ colnames(sco)
 head(sco)
 
 
-# 4. Get common OG gene coordinates per lineage ------------------------------
+## c. Get common OG gene coordinates per lineage ------------------------------
 # Map orthogroup → gene ID → chromosome coordinates
 # Used to build BED files for bcftools region intersection
 
@@ -66,7 +71,7 @@ og_coords_axi <- get_og_coords(coords_axi_A,  "axi_A")
 og_coords_axx <- get_og_coords(coords_axx_A1, "axx_A1")
 
 
-# 5. Write OG BED files ------------------------------------------------------
+## d. Write OG BED files ------------------------------------------------------
 
 BED_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/snp_pca_Ahap/OG_bed"
 dir.create(BED_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -91,7 +96,7 @@ write_bed(og_coords_axi, file.path(BED_DIR, "axi_common_ogs.bed"))
 write_bed(og_coords_axx, file.path(BED_DIR, "axx_common_ogs.bed"))
 
 
-# 6. EagleVCF SNP PCA --------------------------------------------------------
+## e. EagleVCF SNP PCA --------------------------------------------------------
 
 OG_DIR  <- "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/snp_pca_Ahap/og_snps"
 BED_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/snp_pca_Ahap/OG_bed/"
@@ -347,7 +352,7 @@ ggsave(file.path(OUT_PCA_EAGLE, "pca_EagleVCF_Ahap_alllineages_OGspace_minDP5.pd
 ggsave(file.path(OUT_PCA_EAGLE, "pca_EagleVCF_Ahap_alllineages_OGspace_minDP2.pdf"), p_eagle_minDP2, width = 10, height = 8)
 
 
-# PCA with CLI reference ----------------------------------------------------
+# 3. PCA with CLI reference ----------------------------------------------------
 
 
 ## (A) VCF stats plots - CLI reference ---------------------------------------
@@ -933,7 +938,7 @@ ggsave(file.path(OUT_PCA_CLI, "Cli_minDP3_maxDP200_miss30_minQ30_noOutliers_PCA_
 
 
 
-# PCA with AXX_A1 reference -------------------------------------------------
+# 4. PCA with AXX_A1 reference -------------------------------------------------
 
 
 ## (A) VCF stats plots - AXX_A1 reference ------------------------------------
@@ -1239,7 +1244,7 @@ saveRDS(
 
 
 
-# PCA - Only Acanthoxyla --------------------------------------------------
+# 5. PCA - Only Acanthoxyla --------------------------------------------------
 
 axx_raw_vcf <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_axxA1/vcf/filtered/all_samples_legs_noCLM_noAXXBG_minDP10_maxDP200_miss50.recode.vcf"
 cli_raw_vcf <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/vcf/filtered/all_samples_legs_noCLM_noAXXBG_minDP10_maxDP200_miss50.recode.vcf"
@@ -1358,7 +1363,7 @@ cli_results <- run_full_pca_pipeline(
 
 
 
-# Check missingness -------------------------------------------------------
+# 6. Check missingness -------------------------------------------------------
 
 OUT_MISSINGNESS <- "/nesi/nobackup/ga02470/rnaseq_map/vcf_missingness_reports"
 dir.create(OUT_MISSINGNESS, showWarnings = FALSE, recursive = TRUE)
@@ -1372,9 +1377,8 @@ check_missingness <- function(vcf_path, out_dir, label) {
   # Extract the genotype matrix (rows = SNPs, cols = samples)
   genos <- extract.gt(vcf, element = "GT", as.numeric = FALSE)
   
-  # ----------------------------
   # Per-sample missingness
-  # ----------------------------
+
   count_missing <- function(gt) sum(gt == "./." | is.na(gt))
   total_snps    <- nrow(genos)
   
@@ -1388,9 +1392,9 @@ check_missingness <- function(vcf_path, out_dir, label) {
     Percent_Missing     = round(percent_missing, 2)
   )
   
-  # ----------------------------
+
   # Per-SNP missingness
-  # ----------------------------
+
   snp_missing_counts <- apply(genos, 1, function(gt) sum(gt == "./." | is.na(gt)))
   
   snp_missing_summary <- data.frame(
@@ -1399,9 +1403,9 @@ check_missingness <- function(vcf_path, out_dir, label) {
     Mean_Missing = round(mean(snp_missing_counts), 2)
   )
   
-  # ----------------------------
+
   # Output results
-  # ----------------------------
+
   cat("\nPer-sample missingness:\n"); print(results_df)
   cat("\nPer-SNP missingness summary:\n"); print(snp_missing_summary)
   
@@ -1411,7 +1415,7 @@ check_missingness <- function(vcf_path, out_dir, label) {
   list(per_sample = results_df, per_snp = snp_missing_summary)
 }
 
-# -- Run on both filtered VCFs -----------------------------------------------
+## run on both filtered VCFs -----------------------------------------------
 
 axx_missingness <- check_missingness(
   vcf_path = axx_raw_vcf,
