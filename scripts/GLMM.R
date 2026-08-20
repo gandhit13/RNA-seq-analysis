@@ -790,6 +790,24 @@ fig_tissue_int
 ggsave("models/08_direction/estimated_means_tissue_by_pop_direction_int.png", fig_tissue_int, width = 8, height = 4, dpi = 300)
 
 
+# Interaction plot: Population x direction, faceted by Tissue -------------------------
+
+em_int_plot <- emmeans(m_glmm_dir_int, ~ Population * direction * Tissue, type = "response")
+em_int_df <- as.data.frame(em_int_plot)
+
+fig_interaction <- ggplot(em_int_df, aes(x = Population, y = response, colour = direction, group = direction)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  facet_wrap(~ Tissue) +
+  scale_colour_manual(values = c("A_biased" = "steelblue", "B_biased" = "firebrick")) +
+  labs(x = NULL, y = "HEB magnitude (fold, back-transformed)", colour = "Direction") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction
+ggsave("models/08_direction/interaction_plot.png", fig_interaction, width = 8, height = 4, dpi = 300)
+
+
 # 9. HEB_mag_A and HEB_mag_B as separate response variables ---------------------------
 
 heb_A <- heb %>% filter(direction == "A_biased") %>% mutate(HEB_mag_A = HEB_mag)
@@ -930,25 +948,64 @@ fig_coef_B9 <- sjPlot::plot_model(m_glmm_B9, show.values = TRUE, value.offset = 
 fig_coef_B9
 ggsave("models/09_split_response/coefficients_B.png", fig_coef_B9, width = 6, height = 4, dpi = 300)
 
-# --- Estimated means, Population x Tissue, A vs B side by side ---
-
+# --- Plot A: A-biased ---
 em_df_A9 <- as.data.frame(em_poptissue_A9$emmeans) %>% mutate(gene_set = "A_biased")
+
+fig_means_A9 <- heb_A %>%
+  ggplot(aes(x = Population, y = HEB_mag_A)) +
+  geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
+  geom_pointrange(data = em_df_A9, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+                  colour = "black", size = 0.6) +
+  facet_wrap(~ Tissue) +
+  labs(x = NULL, y = "HEB magnitude (A-biased)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_means_A9
+ggsave("models/09_split_response/estimated_means_population_x_tissue_A.png", fig_means_A9, width = 7, height = 4, dpi = 300)
+
+# --- Plot B: B-biased ---
 em_df_B9 <- as.data.frame(em_poptissue_B9$emmeans) %>% mutate(gene_set = "B_biased")
 
-fig_means_s9 <- bind_rows(
-  heb_A %>% mutate(gene_set = "A_biased", HEB_mag_plot = HEB_mag_A),
-  heb_B %>% mutate(gene_set = "B_biased", HEB_mag_plot = HEB_mag_B)
-) %>%
-  ggplot(aes(x = Population, y = HEB_mag_plot)) +
+fig_means_B9 <- heb_B %>%
+  ggplot(aes(x = Population, y = HEB_mag_B)) +
   geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
-  geom_pointrange(data = bind_rows(em_df_A9, em_df_B9),
-                  aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+  geom_pointrange(data = em_df_B9, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
                   colour = "black", size = 0.6) +
-  facet_grid(gene_set ~ Tissue) +
-  labs(x = NULL, y = "HEB magnitude") +
+  facet_wrap(~ Tissue) +
+  labs(x = NULL, y = "HEB magnitude (B-biased)") +
   theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
-fig_means_s9
-ggsave("models/09_split_response/estimated_means_population_x_tissue.png", fig_means_s9, width = 8, height = 6, dpi = 300)
+fig_means_B9
+ggsave("models/09_split_response/estimated_means_population_x_tissue_B.png", fig_means_B9, width = 7, height = 4, dpi = 300)
+
+
+# Interaction plot -- A9 only (A-biased) -----------------------------------------------
+
+fig_interaction_A9 <- as.data.frame(em_poptissue_A9$emmeans) %>%
+  ggplot(aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (A-biased, fold)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_A9
+ggsave("models/09_split_response/interaction_plot_A9.png", fig_interaction_A9, width = 6, height = 4, dpi = 300)
+
+
+# Interaction plot -- B9 only (B-biased) -----------------------------------------------
+
+fig_interaction_B9 <- as.data.frame(em_poptissue_B9$emmeans) %>%
+  ggplot(aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (B-biased, fold)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_B9
+ggsave("models/09_split_response/interaction_plot_B9.png", fig_interaction_B9, width = 6, height = 4, dpi = 300)
+
+
+
 
 
 
