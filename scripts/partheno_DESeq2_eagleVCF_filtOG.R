@@ -20,12 +20,12 @@ library(cluster)
 setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC")
 
 # Output directories
-OUT_QC      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/qc_plots"
-OUT_DESEQ2  <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts"
-OUT_PCA     <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/pca_plots"
-OUT_GO      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/GO_analysis/clusterProfiler"
+OUT_QC      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/qc_plots"
+OUT_DESEQ2  <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts"
+OUT_PCA     <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/pca_plots"
+OUT_GO      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/GO_analysis/clusterProfiler"
 EGGNOG_DIR  <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/eggnog_whole_genomes"
-OUT_HM      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/heatmaps/"
+OUT_HM      <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/heatmaps"
 
 for (d in c(OUT_QC, OUT_DESEQ2, OUT_PCA, OUT_GO)) {
   dir.create(d, showWarnings = FALSE, recursive = TRUE)
@@ -135,7 +135,7 @@ common_ogs_vcf <- Reduce(intersect, list(
   axi_PG_A_sco$Orthogroup,  axi_PG_B1_sco$Orthogroup
 ))
 cat("Common SCO orthogroups AXG + AXP_WB + AXI:", length(common_ogs_vcf), "\n") #7526
-writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_unfilteredOG.txt"))
+#writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_unfilteredOG.txt"))
 
 
 # 7. Filter OGs flagged as non-monophyletic in gene trees -----------------------
@@ -150,10 +150,10 @@ cat("OGs before phylo filter:", length(common_ogs_vcf), "\n")
 common_ogs_vcf <- common_ogs_vcf[!common_ogs_vcf %in% og_remove]
 cat("OGs after phylo filter: ", length(common_ogs_vcf), "\n") #6,528
 
-saveRDS(common_ogs_vcf, file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
-writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_filtOG.txt"))
+#saveRDS(common_ogs_vcf, file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
+#writeLines(common_ogs_vcf, file.path(OUT_DESEQ2,"common_ogs_vcf_filtOG.txt"))
 
-common_ogs_vcf <- readRDS(file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
+#common_ogs_vcf <- readRDS(file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
 
 
 # Filter to common orthologs
@@ -197,7 +197,6 @@ axi_WB_B1_sco_mat <- make_count_matrix_sco(axi_WB_B1_sco)
 axi_PG_A_sco_mat  <- make_count_matrix_sco(axi_PG_A_sco)
 axi_PG_B1_sco_mat <- make_count_matrix_sco(axi_PG_B1_sco)
 
-
 # Prepare count matrix per tissue/haplotype
 prepare_tissue_mats <- function(A_mat, B_mat, A_hap, B_hap,
                                 legs_pat, ovary_pat) {
@@ -233,7 +232,7 @@ axi_PG_mats <- prepare_tissue_mats(axi_PG_A_sco_mat,  axi_PG_B1_sco_mat,
 ##AXI-WB-L-1_A   AXI-WB-L-1_A   0.3475755         A  AXI_WB   legs
 ##AXP-WB-L-4_A1 AXP-WB-L-4_A1   4.0455772        A1  AXP_WB   legs
 
-SAMPLES_TO_REMOVE <- c("AXI-WB-L-1", "AXP-WB-L-1")
+SAMPLES_TO_REMOVE <- c("AXI-WB-L-1")
 
 remove_samples <- function(mat, samples) {
   # Strip haplotype suffix from colnames before matching
@@ -244,6 +243,8 @@ remove_samples <- function(mat, samples) {
 }
 
 cat("AXI-WB legs:\n");  axi_WB_mats$legs <- remove_samples(axi_WB_mats$legs, SAMPLES_TO_REMOVE)
+cat("AXI-WB ovary:\n");  axi_WB_mats$ovary <- remove_samples(axi_WB_mats$ovary, SAMPLES_TO_REMOVE)
+
 cat("AXP-WB legs:\n");  axp_WB_mats$legs <- remove_samples(axp_WB_mats$legs, SAMPLES_TO_REMOVE)
 
 # Verify final sample counts
@@ -278,16 +279,24 @@ axi_PG_col_data_ovary <- make_col_data_tissue(axi_PG_mats$ovary, "A",  "B1")
 
 # 11. DESeq2 (padj0.5, min10 counts) --------------------------------------------------------------
 
-
 run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
                                     design_formula, output_prefix = NULL,
-                                    output_dir = "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts") {
+                                    output_dir = "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts") {
   
   dds <- DESeqDataSetFromMatrix(counts_matrix, col_data, design = as.formula(design_formula))
   dds$haplotype <- relevel(dds$haplotype, ref = hap_ref)
   
-  # Pre-filter: remove genes with total counts < 10 across all samples
-  keep <- rowSums(counts(dds)) >= 10
+  # Pre-filter: DESeq2 vignette-recommended per-sample filter
+  # (Love, Huber & Anders, "Analyzing RNA-seq data with DESeq2", Bioconductor)
+  # keeps genes with >= 10 counts in at least smallestGroupSize samples,
+  # rather than a pooled total across all samples combined. smallestGroupSize
+  # is set to the size of the smaller haplotype group for this comparison.
+  group_sizes <- table(col_data$haplotype)
+  smallestGroupSize <- min(group_sizes)
+  cat("Haplotype group sizes:", paste(names(group_sizes), group_sizes, collapse = ", "), "\n")
+  cat("smallestGroupSize used for filtering:", smallestGroupSize, "\n")
+  
+  keep <- rowSums(counts(dds) >= 10) >= smallestGroupSize
   cat("Genes before filter:", nrow(dds), "\n")
   dds <- dds[keep, ]
   cat("Genes after filter: ", nrow(dds), "\n")
@@ -346,15 +355,16 @@ run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
   print(table(res_df$dominance))
   
   dominance_summary <- data.frame(
-    total             = total,
-    n_sig             = n_sig,
-    pct_sig           = pct_sig,
-    haplotype_test    = hap_test,
-    haplotype_ref     = hap_ref,
-    n_test_dominant   = n_test_dom,
-    n_ref_dominant    = n_ref_dom,
-    pct_test_dominant = pct_test_dom,
-    pct_ref_dominant  = pct_ref_dom
+    total              = total,
+    n_sig              = n_sig,
+    pct_sig            = pct_sig,
+    smallestGroupSize  = smallestGroupSize,
+    haplotype_test     = hap_test,
+    haplotype_ref      = hap_ref,
+    n_test_dominant    = n_test_dom,
+    n_ref_dominant     = n_ref_dom,
+    pct_test_dominant  = pct_test_dom,
+    pct_ref_dominant   = pct_ref_dom
   )
   
   result <- list(dds = dds, res = res, res_df = res_df, bmab = bmab,
@@ -435,7 +445,7 @@ axi_PG_vcf_ovary <- run_deseq2_default_padj(
 
 # Sanity check with dispersion plots
 
-pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/dispersion_plots.pdf",
+pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/dispersion_plots.pdf",
     width = 20, height = 8)
 par(mfrow = c(2, 4))   # 2 rows × 5 cols = 10 slots
 
@@ -536,8 +546,8 @@ library(patchwork)
                      plot.subtitle = element_text(size = 10))
   )
 
-ggsave("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/volcano_2x4.pdf",
-       width = 20, height = 18)
+ggsave("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/volcano_2x4.pdf",
+       width = 20, height = 15)
 
 
 # 13. Upset plot for shared HEB genes (all 5 pops) -------------------------------------
@@ -615,7 +625,7 @@ plot_upset <- function(mat, title_text, sets_label = "Total orthogroups") {
   )
 }
 
-pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/upset_HEB_all5pops.pdf", 
+pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/upset_HEB_all5pops.pdf", 
     width = 14, height = 8)
 plot_upset(A_mat, sets_label = "A-dominant orthologs")
 plot_upset(B_mat, sets_label = "B-dominant orthologs")
@@ -624,16 +634,18 @@ dev.off()
 
 # 14. PCA of HEB signal (all 5 pops) ---------------------------------------------------
 
-# Function to transform count data per replicate for PCA
+# 1. Function to transform count data per replicate for PCA
 get_vst_log2fc_matrix <- function(dds_obj, hap_ref, hap_test, lineage_label) {
   
   # Applies variance stabilising transformation (VST) to the normalised counts
+  # this will transform raw counts into variance-stabilised scale with noise (NB variance) flattened out
+  # this ensures that low count genes don't dominate downstream distance calculation
   vst     <- varianceStabilizingTransformation(dds_obj, blind = FALSE)
   vst_mat <- assay(vst)
   all_samples <- colnames(vst_mat)
   
   # Removes hap suffixes from sample names
-  rep_ids     <- unique(gsub("_(A1|B1|A|B)$", "", all_samples))
+  rep_ids <- unique(gsub("_(A1|B1|A|B)$", "", all_samples))
   
   # For each replicate, calculates the vst(A) - vst (B)
   # positive values will be more A-biased, negative values more B-biased
@@ -645,7 +657,8 @@ get_vst_log2fc_matrix <- function(dds_obj, hap_ref, hap_test, lineage_label) {
   })
   names(lfc_list) <- rep_ids
   
-  # Remove NULLs and combines all replicates into one matrix per lineage
+  # Remove NULLs (genes showing no variation in HEB among replicates) 
+  # and combines all replicates into one matrix per lineage
   lfc_list <- Filter(Negate(is.null), lfc_list)
   lfc_mat  <- do.call(cbind, lfc_list)
   
@@ -666,7 +679,7 @@ lfc_axi_WB_ovary <- get_vst_log2fc_matrix(axi_WB_vcf_ovary$dds, "A",  "B1", "AXI
 lfc_axi_PG_ovary <- get_vst_log2fc_matrix(axi_PG_vcf_ovary$dds, "A",  "B1", "AXI_PG")
 
 
-# Function to keep only OG genes shared by all lineages
+# 2. Function to keep only OG genes shared by all lineages
 merge_lfc_matrices <- function(mat_list) {
   
   # Identify common OGs present in all lineages
@@ -685,7 +698,7 @@ lfc_legs_mat  <- merge_lfc_matrices(list(lfc_axg_legs, lfc_axp_WB_legs,
 lfc_ovary_mat <- merge_lfc_matrices(list(lfc_axg_ovary, lfc_axp_WB_ovary, 
                                          lfc_axi_WB_ovary, lfc_axi_PG_ovary)) #4216
 
-# Filter low-variance OGs
+# 3. Filter low-variance OGs
 ## Remove OGs where the VST log2FC is nearly identical across all replicates (variance < 0.01)
 lfc_legs_mat  <- lfc_legs_mat[,  apply(lfc_legs_mat,  2, var) > 0.01]
 lfc_ovary_mat <- lfc_ovary_mat[, apply(lfc_ovary_mat, 2, var) > 0.01]
@@ -767,6 +780,12 @@ lfc_combined_mat <- lfc_combined_mat[, apply(lfc_combined_mat, 2, var) > 0.01]
 cat("Combined matrix:", nrow(lfc_combined_mat), "replicates ×",
     ncol(lfc_combined_mat), "OGs\n")
 
+rownames(lfc_combined_mat)
+colnames(lfc_combined_mat) %>% head
+dim(lfc_combined_mat)  # 37 x 2623
+head(lfc_combined_mat[, 1:10])
+lfc_combined_mat[1:6, 1:10] 
+
 # Run joint PCA
 pca_combined <- PCA(lfc_combined_mat, scale.unit = TRUE, ncp = 5, graph = FALSE)
 
@@ -823,7 +842,7 @@ dev.off()
 
 # Load DESeq2 objects
 
-OUT_DIR_VCF <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/"
+OUT_DIR_VCF <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/"
 
 axg_vcf_legs   <- readRDS(file.path(OUT_DIR_VCF, "axg_vcf_legs_full.rds"))
 axg_vcf_ovary  <- readRDS(file.path(OUT_DIR_VCF, "axg_vcf_ovary_full.rds"))
@@ -907,12 +926,10 @@ background_genes_axi_B1 <- sco %>% filter(Orthogroup %in% common_ogs_vcf) %>% pu
 
 head(background_genes_axg_A1)
 
-# sanity check: should be 7526 genes
+# sanity check: should be 6528 genes
 cat("AXG A1:", length(background_genes_axg_A1), "B:", length(background_genes_axg_B),  "\n")
 cat("AXP A1:", length(background_genes_axp_A1), "B:", length(background_genes_axp_B),  "\n")
 cat("AXI A: ", length(background_genes_axi_A),  "B1:",length(background_genes_axi_B1), "\n")
-
-
 
 ## Pool A and B dominant genes by tissue ----
 
@@ -995,7 +1012,6 @@ ontology$name %>% head
 
 
 # Build GO term tables from eggNOG annotations
-
 build_go_tables <- function(emapper_file) {
   eggnog <- read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
     rename(query = `#query`) %>%
@@ -1025,7 +1041,6 @@ build_go_tables <- function(emapper_file) {
 go_axg <- build_go_tables(file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"))
 go_axp <- build_go_tables(file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"))
 go_axi <- build_go_tables(file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"))
-
 head(go_axg)
 
 
@@ -1113,7 +1128,6 @@ go_results <- list(
 # Save and reload results
 saveRDS(go_results, file.path(OUT_GO, "go_results_per_lineage.rds"))
 go_results <- readRDS(file.path(OUT_GO, "go_results_per_lineage.rds"))
-
 
 
 # KEGG analysis
@@ -1215,7 +1229,7 @@ kegg_results <- list(
 # 16b. GO per dominance/tissue - pooled lineages ------------------------------
 
 OUT_GO_POOLED <- file.path(
-  "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/GO_analysis",
+  "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/GO_analysis",
   "clusterProfiler_pooled_lineages")
 dir.create(OUT_GO_POOLED, showWarnings = FALSE, recursive = TRUE)
 
@@ -1327,7 +1341,7 @@ run_ora_pooled <- function(genes, background, term2gene, term2name, label,
              p, width = width, height = height)
     }
   } else {
-    cat("  No significant terms after BH correction\n")
+    cat("No significant terms after BH correction\n")
   }
   
   enrich  # return full unfiltered object for downstream use
@@ -1357,7 +1371,6 @@ saveRDS(go_pooled_results, file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
 go_pooled_results <- readRDS(file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
 
 go_pooled_results$legs_A@result %>% head
-
 
 
 # 16c. GO per lineage - pooled tissue/dominance ---------------------------
@@ -1523,10 +1536,9 @@ go_lineage_results <- lapply(names(lineage_sets), function(nm) {
                   s$term2gene, s$term2name,
                   label = nm)
 })
+
 names(go_lineage_results) <- names(lineage_sets)
-
 saveRDS(go_lineage_results, file.path(OUT_GO_LINEAGE, "GO_results_per_lineage_pooled.rds"))
-
 
 
 # 16d. Upset of shared GO b/w lineages ------------------------------------
@@ -1537,11 +1549,11 @@ go_pooled_results <- readRDS(file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
 
 # Make output dir for Upset plots
 OUT_UPSET <- file.path(
-  "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/GO_analysis",
+  "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/GO_analysis",
   "upset_GO_per_lineage"
 )
-dir.create(OUT_UPSET, showWarnings = FALSE, recursive = TRUE)
 
+dir.create(OUT_UPSET, showWarnings = FALSE, recursive = TRUE)
 
 # Function to get significant GO terms from enrich object
 get_sig_terms <- function(enrich_obj) {
@@ -1574,7 +1586,6 @@ print(lengths(sets_all))
 
 # filter empty sets
 sets_all <- sets_all[lengths(sets_all) > 0]
-
 mat <- fromList(sets_all)
 
 set_order <- c(
@@ -1782,6 +1793,7 @@ OUT_KEGG_POOLED <- file.path(
   "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/GO_analysis",
   "KEGG_pooled"
 )
+
 dir.create(OUT_KEGG_POOLED, showWarnings = FALSE, recursive = TRUE)
 
 # (build_kegg_prefixed, kegg_pooled, run_kegg_ora_pooled, kegg_pooled_results unchanged)
@@ -1914,8 +1926,7 @@ lineage_lookups <- list(
   axg = gene_names_axg,
   axp = gene_names_axp,
   axi = gene_names_axi
-)
-
+) 
 
 # Annotation function
 
@@ -2016,7 +2027,6 @@ for (dir_label in names(dirs_to_annotate)) {
 }
 
 
-
 # 19. HEB dot plot along genome with tracks -------------------------------
 
 # Tracks: gene density, repeat density, telomere density (TTAGG)
@@ -2025,7 +2035,7 @@ for (dir_label in names(dirs_to_annotate)) {
 SIZES_DIR  <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/chr/"
 GENE_DIR   <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/gene_density/"
 REPEAT_DIR <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/repeat_density"
-OUT_PLOT   <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/HEB_along_chr"
+OUT_PLOT   <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/HEB_along_chr"
 
 # Build chromosome layout from .sizes file (true chr lengths from FAI)
 # hap: file prefix e.g. "axg_A1" → reads axg_A1_softmasked.sizes
@@ -2467,12 +2477,12 @@ make_smooth_loess <- function(plot_list, genes_per_fit = 30, max_gap_mb = 1) {
 # gene count attempted: 10, 25, 30, 35, 40, 50, 100 
 # 40 genes per fit chosen as optimal — smooth enough to reveal regional trends
 # without flattening genuine sub-chromosomal variation
-OUT_PLOT <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts/HEB_along_chr"
+OUT_PLOT <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/HEB_along_chr"
 
 for (g in c(10, 25, 30, 35, 40, 50, 100)) {
   message("AXG A1 LOESS: ", g, " genes per fit")
   p <- plot_heb_with_tracks(
-    axg_A1_plot, axg_A1_genes, axg_A1_repeats, axg_A1_telo,
+    axg_A1_plot, axg_A1_genes, axg_A1_repeats,
     title      = paste0("AXG A1 - LOESS (", g, " genes per fit)"),
     smooth_dat = make_smooth_loess(axg_A1_plot, genes_per_fit = g)
   )
@@ -2483,7 +2493,7 @@ for (g in c(10, 25, 30, 35, 40, 50, 100)) {
 for (g in c(30, 50)) {
   message("AXG B LOESS: ", g, " genes per fit")
   p <- plot_heb_with_tracks(
-    axg_B_plot, axg_B_genes, axg_B_repeats, axg_B_telo,
+    axg_B_plot, axg_B_genes, axg_B_repeats,
     title      = paste0("AXG B - LOESS (", g, " genes per fit)"),
     smooth_dat = make_smooth_loess(axg_B_plot, genes_per_fit = g)
   )
@@ -2493,7 +2503,6 @@ for (g in c(30, 50)) {
 
 
 # All lineages - chosen parameters 
-
 best_genes_per_fit <- 50
 best_max_gap_mb    <- 1
 
@@ -2525,7 +2534,6 @@ for (lin in lineages) {
 
 
 # 21. HEB with non reciprocal monophyly track ---------------------------------------
-
 
 # Get coordinates of removed OGs
 
@@ -3163,6 +3171,7 @@ get_og_gene_name <- function(og) {
 }
 
 
+
 ## e. Draw heatmap -------------------------------------------
 
 # Input is from build_go_group_matrix
@@ -3173,6 +3182,44 @@ plot_go_group_heatmap <- function(group_result, group_label, out_dir) {
   # Plot only OGs with log2FC from -5 to +5 for visualisation
   lfc_mat_capped <- pmax(pmin(lfc_mat, 5), -5)
   
+  # Stage 1: drop OGs present in only one tissue (all legs NA, or all ovary
+  # NA). A row with data in ONLY legs columns can never have a valid gower
+  # distance against a row with data in ONLY ovary columns - zero column
+  # overlap, regardless of how many non-NA values either row has. This must
+  # run before the general sparsity filter below, since a raw non-NA count
+  # threshold cannot detect this failure mode.
+  legs_cols  <- grep("_legs$",  colnames(lfc_mat_capped), value = TRUE)
+  ovary_cols <- grep("_ovary$", colnames(lfc_mat_capped), value = TRUE)
+  
+  has_legs_data  <- rowSums(!is.na(lfc_mat_capped[, legs_cols,  drop = FALSE])) > 0
+  has_ovary_data <- rowSums(!is.na(lfc_mat_capped[, ovary_cols, drop = FALSE])) > 0
+  
+  tissue_only_rows <- !(has_legs_data & has_ovary_data)
+  
+  if (any(tissue_only_rows)) {
+    cat("Dropping", sum(tissue_only_rows),
+        "OG(s) with data in only one tissue (legs-only or ovary-only):\n")
+    cat(paste(" -", rownames(lfc_mat_capped)[tissue_only_rows]), sep = "\n")
+    lfc_mat_capped <- lfc_mat_capped[!tissue_only_rows, , drop = FALSE]
+  }
+  
+  # Stage 2: drop OGs with too little data overall, among the rows that
+  # passed the tissue-overlap check above
+  min_nonNA   <- ceiling(ncol(lfc_mat_capped) / 2)
+  sparse_rows <- rowSums(!is.na(lfc_mat_capped)) < min_nonNA
+  
+  if (any(sparse_rows)) {
+    cat("Dropping", sum(sparse_rows), "OG(s) with fewer than", min_nonNA,
+        "non-NA values (insufficient overlap risk):\n")
+    cat(paste(" -", rownames(lfc_mat_capped)[sparse_rows]), sep = "\n")
+    lfc_mat_capped <- lfc_mat_capped[!sparse_rows, , drop = FALSE]
+  }
+  
+  if (nrow(lfc_mat_capped) < 2) {
+    cat("Too few OGs with data left after dropping sparse/tissue-only rows - skipping.\n")
+    return(NULL)
+  }
+  
   # Convert OG ids to gene names
   row_labels <- sapply(rownames(lfc_mat_capped), get_og_gene_name)
   
@@ -3182,15 +3229,23 @@ plot_go_group_heatmap <- function(group_result, group_label, out_dir) {
   
   # Compute the row clustering (gene-gene distance), no imputation required
   gower_dist <- daisy(lfc_mat_capped, metric = "gower")
+  
+  # safety check - if any NA distances remain despite the filters above,
+  # fail loudly here rather than letting hclust throw an opaque C-level error
+  if (any(is.na(as.matrix(gower_dist)))) {
+    stop("gower_dist still contains NA after filtering for '",
+         group_label, "' - inspect column overlap manually before proceeding.")
+  }
+  
   # Perform hierarchical clustering using those gene-gene distances
-  row_dend   <- as.dendrogram(hclust(gower_dist, method = "ward.D2"))
+  row_dend <- as.dendrogram(stats::hclust(gower_dist, method = "ward.D2"))
   
   # Compute the column clustering, which is a pearson correlation between the 8 columns
   col_cor  <- cor(lfc_mat_capped, use = "pairwise.complete.obs", method = "pearson")
   # Converts the correlation to distance (e.g.: high correlation 0.9 = distance 0.1)
   col_dist <- as.dist(1 - col_cor)
   # Perform hierarchical clustering using those correlation distances
-  col_dend <- as.dendrogram(hclust(col_dist, method = "ward.D2"))
+  col_dend <- as.dendrogram(stats::hclust(col_dist, method = "ward.D2"))
   
   # HEATMAP ANNOTATIONS:
   col_anno <- HeatmapAnnotation(
@@ -3226,6 +3281,10 @@ plot_go_group_heatmap <- function(group_result, group_label, out_dir) {
     column_title_gp       = gpar(fontsize = 10, fontface = "bold"),
     heatmap_legend_param = list(title = "log2FC\n(A/B)")
   )
+  
+  # Make sure the output folder exists before writing the PNG, otherwise
+  # png() silently fails to open the device and draw() errors out
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   
   png(file.path(out_dir, paste0("heatmap_signficantGO_", group_label, "_pooledAB.png")),
       width = 7, height = 7, units = "in", res = 300)
@@ -3336,7 +3395,7 @@ ovary_scores <- ovary_long %>%
 head(ovary_scores)
 table(ovary_scores$n_sig)   # how many genes fall at each score, 0-4
 #0    1    2    3    4 
-#3035 1034  390  180   53
+#2217  976  403  183   58 
 
 # legs:
 legs_long <- heb_long %>%
@@ -3363,7 +3422,7 @@ legs_scores <- legs_long %>%
 head(legs_scores)
 table(legs_scores$n_sig)
 #0    1    2    3    4 
-#3364  767  273  100   31 
+#1935  757  275  112   45  
 
 
 # turns n_sig / n_A_sig / n_B_sig into a simple repeatability label
@@ -3638,14 +3697,6 @@ dotplot(cc_cross_tissue, showCategory = 15) +
 
 View(cc_cross_tissue@compareClusterResult)
 ## all ribo
-
-
-
-
-
-
-
-
 
 
 
