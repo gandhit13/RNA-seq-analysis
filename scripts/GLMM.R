@@ -16,7 +16,7 @@ library(glmmTMB)
 library(car)
 library(DHARMa)
 
-deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts"
+deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts_unfiltered"
 
 populations <- tribble(
   ~Lineage, ~deseq2_prefix,
@@ -584,6 +584,7 @@ m_glmm_dir_int <- glmmTMB(HEB_mag ~ Population * Tissue * direction + log2(baseM
                           data = heb, family = Gamma(link = "log"))
 summary(m_glmm_dir_int)
 check_collinearity(m_glmm_dir_int)   # VIF compounded by 3-way interaction structure 
+Anova(m_glmm_dir_int)
 
 
 ## b. Diagnostics ------------------------------------------------------------------------
@@ -714,7 +715,9 @@ fig_coef_s8 <- sjPlot::plot_model(m_glmm_dir, show.values = TRUE, value.offset =
 fig_coef_s8
 ggsave("models/08_direction/m_glmm_dir_coefficients.png", fig_coef_s8, width = 6, height = 4, dpi = 300)
 
-em_df_s8 <- as.data.frame(em_pop_by_direction$emmeans)
+em_pop_by_direction <- emmeans(m_glmm_dir_int, ~ Population * direction, type = "response")
+em_df_s8 <- as.data.frame(em_pop_by_direction)
+
 fig_means_s8 <- ggplot(heb, aes(x = Population, y = HEB_mag, colour = direction)) +
   geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
   geom_pointrange(data = em_df_s8, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = direction),
@@ -725,8 +728,8 @@ fig_means_s8 <- ggplot(heb, aes(x = Population, y = HEB_mag, colour = direction)
 fig_means_s8
 ggsave("models/08_direction/m_glmm_dir_estimated_means_by_direction.png", fig_means_s8, width = 7, height = 4, dpi = 300)
 
-
-em_pop_df_s8 <- as.data.frame(em_population$emmeans)
+em_population <- emmeans(m_glmm_dir, ~ Population, type = "response")
+em_pop_df_s8 <- as.data.frame(em_population)
 fig_pop_s8 <- ggplot(heb, aes(x = Population, y = HEB_mag)) +
   geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
   geom_pointrange(data = em_pop_df_s8, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
@@ -790,7 +793,7 @@ fig_tissue_int
 ggsave("models/08_direction/estimated_means_tissue_by_pop_direction_int.png", fig_tissue_int, width = 8, height = 4, dpi = 300)
 
 
-# Interaction plot: Population x direction, faceted by Tissue -------------------------
+## e3. Interaction plot: Population x direction, faceted by Tissue -------------------------
 
 em_int_plot <- emmeans(m_glmm_dir_int, ~ Population * direction * Tissue, type = "response")
 em_int_df <- as.data.frame(em_int_plot)
@@ -977,7 +980,7 @@ fig_means_B9
 ggsave("models/09_split_response/estimated_means_population_x_tissue_B.png", fig_means_B9, width = 7, height = 4, dpi = 300)
 
 
-# Interaction plot -- A9 only (A-biased) -----------------------------------------------
+## Interaction plot -- A9 only (A-biased) -----------------------------------------------
 
 fig_interaction_A9 <- as.data.frame(em_poptissue_A9$emmeans) %>%
   ggplot(aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
@@ -991,7 +994,7 @@ fig_interaction_A9
 ggsave("models/09_split_response/interaction_plot_A9.png", fig_interaction_A9, width = 6, height = 4, dpi = 300)
 
 
-# Interaction plot -- B9 only (B-biased) -----------------------------------------------
+## Interaction plot - B9 only (B-biased) -----------------------------------------------
 
 fig_interaction_B9 <- as.data.frame(em_poptissue_B9$emmeans) %>%
   ggplot(aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
@@ -1005,6 +1008,235 @@ fig_interaction_B9
 ggsave("models/09_split_response/interaction_plot_B9.png", fig_interaction_B9, width = 6, height = 4, dpi = 300)
 
 
+
+# 25.8.2026 --------------------------------------------------------------------
+
+m_glmm_dir_2 <- glmmTMB(HEB_mag ~ (Population + Tissue + direction)^2 + log2(baseMean) + (1 | OG),
+                        data = heb, family = Gamma(link = "log"))
+
+summary(m_glmm_dir_2)
+Anova(m_glmm_dir_2)
+
+
+m_glmm_dir_3 <- glmmTMB(HEB_mag ~ Population + Tissue + direction + Population:Tissue + Population:direction + log2(baseMean) + (1 | OG),
+                        data = heb, family = Gamma(link = "log"))
+
+Anova(m_glmm_dir_3)
+
+
+m_glmm_dir_4 <- glmmTMB(HEB_mag ~ Population + Tissue + direction + Population:Tissue + log2(baseMean) + (1 | OG),
+                        data = heb, family = Gamma(link = "log"))
+
+Anova(m_glmm_dir_4)
+
+
+m_glmm_dir_5 <- glmmTMB(HEB_mag ~ Population + Tissue + Population:Tissue + log2(baseMean) + (1 | OG),
+                        data = heb, family = Gamma(link = "log"))
+Anova(m_glmm_dir_5)
+check_model(m_glmm_dir_5)
+AIC(m_glmm_dir_5)
+res <- simulateResiduals(fittedModel = m_glmm_dir_5)
+plotResiduals(res, form = heb$Population)
+plotResiduals(res, form = heb$Tissue)
+
+
+# m_glmm_dir_6 ------------------------------------------------------------
+
+m_glmm_dir_6 <- glmmTMB(HEB_mag ~ Population + Tissue + Population:Tissue + log2(baseMean) + (1 | OG),
+                        data = heb, family = Gamma(link = "log"), dispformula = ~Population*Tissue)
+summary(m_glmm_dir_6)
+Anova(m_glmm_dir_6)
+check_model(m_glmm_dir_6)
+AIC(m_glmm_dir_6)
+res <- simulateResiduals(fittedModel = m_glmm_dir_6)
+#plot(res)
+plotResiduals(res, form = heb$Population)
+plotResiduals(res, form = heb$Tissue)
+
+aic_table <- AIC(m_glmm_dir_2, m_glmm_dir_3, m_glmm_dir_4, m_glmm_dir_5, m_glmm_dir_6) %>%
+  rownames_to_column("Model") %>%
+  arrange(AIC) %>%
+  mutate(delta_AIC = AIC - min(AIC))
+
+aic_table
+
+
+# emmeans / pairwise comparisons -- m_glmm_dir_6 (Population x Tissue, full data, dispformula) --
+
+dir.create("models/09_m_glmm_dir_6", recursive = TRUE, showWarnings = FALSE)
+
+## a. Marginal emmeans (no interaction) ---------------------------------------
+
+em_population_6 <- emmeans(m_glmm_dir_6, ~ Population, type = "response")
+em_population_6
+pairs(em_population_6, adjust = "tukey")
+
+em_tissue_6 <- emmeans(m_glmm_dir_6, ~ Tissue, type = "response")
+em_tissue_6
+pairs(em_tissue_6)
+
+write_csv(as.data.frame(em_population_6), "models/09_m_glmm_dir_6/emmeans_population.csv")
+write_csv(as.data.frame(pairs(em_population_6, adjust = "tukey")), "models/09_m_glmm_dir_6/contrasts_population.csv")
+write_csv(as.data.frame(em_tissue_6), "models/09_m_glmm_dir_6/emmeans_tissue.csv")
+write_csv(as.data.frame(pairs(em_tissue_6)), "models/09_m_glmm_dir_6/contrasts_tissue.csv")
+
+## b. Interaction emmeans -------------------------------------------------
+
+# Population | Tissue
+em_pop_by_tissue_6 <- emmeans(m_glmm_dir_6, specs = pairwise ~ Population | Tissue,
+                              type = "response", infer = TRUE)
+em_pop_by_tissue_6$contrasts
+
+# Tissue | Population
+em_tissue_by_pop_6 <- emmeans(m_glmm_dir_6, specs = pairwise ~ Tissue | Population,
+                              type = "response", infer = TRUE)
+em_tissue_by_pop_6$contrasts
+
+write_csv(as.data.frame(em_pop_by_tissue_6$contrasts), "models/09_m_glmm_dir_6/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_6$contrasts), "models/09_m_glmm_dir_6/contrasts_tissue_by_pop.csv")
+
+## c. Plots ----------------------------------------------------------------
+
+# Coefficient plot
+fig_coef_6 <- sjPlot::plot_model(m_glmm_dir_6, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_6
+ggsave("models/09_m_glmm_dir_6/m_glmm_dir_6_coefficients.png", fig_coef_6, width = 8, height = 4, dpi = 300)
+
+# Estimated means: Population, marginal
+em_pop_df_6 <- as.data.frame(em_population_6)
+
+fig_pop_6 <- ggplot(heb, aes(x = Population, y = HEB_mag)) +
+  geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
+  geom_pointrange(data = em_pop_df_6, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+                  colour = "black", size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_pop_6
+ggsave("models/09_m_glmm_dir_6/estimated_means_population.png", fig_pop_6, width = 6, height = 4, dpi = 300)
+
+# Estimated means: Population x Tissue interaction
+em_int_plot_6 <- emmeans(m_glmm_dir_6, ~ Population * Tissue, type = "response")
+em_int_df_6 <- as.data.frame(em_int_plot_6)
+
+fig_poptissue_6 <- ggplot(heb, aes(x = Population, y = HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_6, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_6
+ggsave("models/09_m_glmm_dir_6/estimated_means_pop_by_tissue.png", fig_poptissue_6, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+
+fig_interaction_6 <- ggplot(em_int_df_6, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (fold, back-transformed)", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_6
+ggsave("models/09_m_glmm_dir_6/interaction_plot.png", fig_interaction_6, width = 7, height = 4, dpi = 300)
+
+
+# Filter to strongly-biased genes, refit model -------------------------------
+
+heb_hebmag_high <- heb %>% filter(HEB_mag > 1)
+dim(heb_hebmag_high)
+heb_hebmag_high %>% dplyr::count(Population, Tissue)
+
+m_glmm_dir_7 <- glmmTMB(HEB_mag ~ Population + Tissue + Population:Tissue + log2(baseMean) + (1 | OG),
+                        data = heb_hebmag_high, family = Gamma(link = "log"),
+                        dispformula = ~Population*Tissue)
+
+summary(m_glmm_dir_7)
+Anova(m_glmm_dir_7)
+check_model(m_glmm_dir_7)
+AIC(m_glmm_dir_7)
+
+res7 <- simulateResiduals(fittedModel = m_glmm_dir_7)
+plotResiduals(res7, form = heb_hebmag_high$Population)
+plotResiduals(res7, form = heb_hebmag_high$Tissue)
+
+# emmeans / pairwise comparisons -- m_glmm_dir_7 (Population x Tissue, HEB_mag>1.5 subset)
+
+dir.create("models/10_m_glmm_dir_7", recursive = TRUE, showWarnings = FALSE)
+
+## a. Marginal emmeans (no interaction) ---------------------------------------
+
+em_population_7 <- emmeans(m_glmm_dir_7, ~ Population, type = "response")
+em_population_7
+pairs(em_population_7, adjust = "tukey")
+
+em_tissue_7 <- emmeans(m_glmm_dir_7, ~ Tissue, type = "response")
+em_tissue_7
+pairs(em_tissue_7)
+
+write_csv(as.data.frame(em_population_7), "models/10_m_glmm_dir_7/emmeans_population.csv")
+write_csv(as.data.frame(pairs(em_population_7, adjust = "tukey")), "models/10_m_glmm_dir_7/contrasts_population.csv")
+write_csv(as.data.frame(em_tissue_7), "models/10_m_glmm_dir_7/emmeans_tissue.csv")
+write_csv(as.data.frame(pairs(em_tissue_7)), "models/10_m_glmm_dir_7/contrasts_tissue.csv")
+
+## b. Interaction emmeans -------------------------------------------------
+
+# Population | Tissue
+em_pop_by_tissue_7 <- emmeans(m_glmm_dir_7, specs = pairwise ~ Population | Tissue,
+                              type = "response", infer = TRUE)
+em_pop_by_tissue_7$contrasts
+
+# Tissue | Population
+em_tissue_by_pop_7 <- emmeans(m_glmm_dir_7, specs = pairwise ~ Tissue | Population,
+                              type = "response", infer = TRUE)
+em_tissue_by_pop_7$contrasts
+
+write_csv(as.data.frame(em_pop_by_tissue_7$contrasts), "models/10_m_glmm_dir_7/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_7$contrasts), "models/10_m_glmm_dir_7/contrasts_tissue_by_pop.csv")
+
+## c. Plots ----------------------------------------------------------------
+
+# Coefficient plot
+fig_coef_7 <- sjPlot::plot_model(m_glmm_dir_7, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_7
+ggsave("models/10_m_glmm_dir_7/m_glmm_dir_7_coefficients.png", fig_coef_7, width = 8, height = 4, dpi = 300)
+
+# Estimated means: Population, marginal
+em_pop_df_7 <- as.data.frame(em_population_7)
+
+fig_pop_7 <- ggplot(heb_hebmag_high, aes(x = Population, y = HEB_mag)) +
+  geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
+  geom_pointrange(data = em_pop_df_7, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+                  colour = "black", size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), HEB_mag > 1.5") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_pop_7
+ggsave("models/10_m_glmm_dir_7/estimated_means_population.png", fig_pop_7, width = 6, height = 4, dpi = 300)
+
+# Estimated means: Population x Tissue interaction
+em_int_plot_7 <- emmeans(m_glmm_dir_7, ~ Population * Tissue, type = "response")
+em_int_df_7 <- as.data.frame(em_int_plot_7)
+
+fig_poptissue_7 <- ggplot(heb_hebmag_high, aes(x = Population, y = HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_7, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), HEB_mag > 1.5") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_7
+ggsave("models/10_m_glmm_dir_7/estimated_means_pop_by_tissue.png", fig_poptissue_7, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_7 <- ggplot(em_int_df_7, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (fold, back-transformed)", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_7
+ggsave("models/10_m_glmm_dir_7/interaction_plot.png", fig_interaction_7, width = 7, height = 4, dpi = 300)
 
 
 
