@@ -326,7 +326,6 @@ sjPlot::plot_model(m0_bm_lme4, type = "re", sort.est = "(Intercept)",
 
 
 
-### TO DO GLMM???? - ask Jessica @stats
 
 # 6. Gamma GLMM (accounts for right-skew / mean-variance coupling in HEB_mag) ----
 
