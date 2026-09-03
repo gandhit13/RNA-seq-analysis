@@ -1,7 +1,7 @@
 
 # 1. Setup ------------------------------------------------------------------------
 
-setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/models")
+setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/models")
 library(tidyverse)
 library(lme4)
 library(lmerTest)
@@ -16,7 +16,7 @@ library(glmmTMB)
 library(car)
 library(DHARMa)
 
-deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts_unfiltered"
+deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts"
 
 populations <- tribble(
   ~Lineage, ~deseq2_prefix,
@@ -29,11 +29,11 @@ populations <- tribble(
 tissues <- c("legs", "ovary")
 
 # Output sub-folders
-dir.create("models/05_HEB_magnitude",      showWarnings = FALSE)
-dir.create("models/06_HEB_magnitude_highbias", showWarnings = FALSE)
-dir.create("models/07_overall_bias", showWarnings = FALSE)
-dir.create("models/08_direction", showWarnings = FALSE)
-dir.create("models/09_split_response", showWarnings = FALSE)
+#dir.create("models/05_HEB_magnitude",      showWarnings = FALSE)
+#dir.create("models/06_HEB_magnitude_highbias", showWarnings = FALSE)
+#dir.create("models/07_overall_bias", showWarnings = FALSE)
+#dir.create("models/08_direction", showWarnings = FALSE)
+#dir.create("models/09_split_response", showWarnings = FALSE)
 
 
 # 2. Load DESeq2 results ------------------------------------------------------------
@@ -59,7 +59,7 @@ heb_raw <- populations %>%
 
 head(heb_raw)
 dim(heb_raw) # 37564 x 9
-table(heb_raw$Population, heb_raw$Tissue)  # All pop x tissues have ~4500-5000 genes
+table(heb_raw$Population, heb_raw$Tissue, heb_raw$dominance)  
 
 
 # 3. Filter to HEB genes -------------------------------------------------------------
@@ -82,7 +82,7 @@ heb <- heb_raw %>%
   filter(significant == TRUE) %>%
   mutate(Population = as.factor(Population), Tissue = as.factor(Tissue))   # needed for predictmeans
 
-dim(heb) # 4335 x 12
+dim(heb) # 4386 x 12
 head(heb)
 
 heb %>% dplyr::count(Population, Tissue, dominance)
@@ -499,77 +499,7 @@ ggsave("models/06_HEB_magnitude_highbias/m_glmm2_hebhigh_coefficients.png", fig_
 
 
 
-# 7. DISCONTINUED: Is A-biased status enriched by tissue or population? -----------------
-
-heb <- heb %>% mutate(A_biased = ifelse(direction == "A_biased", 1, 0))
-head(heb)
-unique(heb$A_biased)
-
-## a. Models --------------------------------------------------------------------------
-
-m_enrich_int <- glmmTMB(A_biased ~ Tissue * Population + log10(baseMean) + (1 | OG),
-                        data = heb, family = binomial)
-
-m_enrich <- glmmTMB(A_biased ~ Tissue + Population + log10(baseMean) + (1 | OG),
-                    data = heb, family = binomial)
-
-## b. Diagnostics ------------------------------------------------------------------------
-
-## TO DO:
-res_enrich <- simulateResiduals(fittedModel = m_enrich_int, n = 250)
-pdf("models/07_overall_bias/dharma_m_enrich_int.pdf", width = 8, height = 6)
-plot(res_enrich)
-dev.off()
-
-## c. Results tables --------------------------------------------------------------------
-
-anova_table_s8 <- as.data.frame(car::Anova(m_enrich_int)) %>%
-  rownames_to_column("Term") %>% rename(`Chisq` = Chisq, `Pr(>Chisq)` = `Pr(>Chisq)`)
-write_csv(anova_table_s8, "models/07_overall_bias/anova_results.csv")
-anova_table_s8
-
-anova(m_enrich_int, m_enrich)   # is the Tissue:Population interaction needed = no
-
-## d. emmeans / pairwise comparisons ---------------------------------------------------
-
-# Tissue within Population
-em_enrich <- emmeans(m_enrich_int, ~ Tissue | Population, type = "response")
-em_enrich
-pairs(em_enrich, adjust = "tukey")
-
-tidy_em_enrich <- broom::tidy(em_enrich, conf.int = TRUE)
-tidy_pairs_enrich <- broom::tidy(pairs(em_enrich, adjust = "tukey"), conf.int = TRUE)
-write_csv(tidy_em_enrich, "models/07_overall_bias/emmeans_tissue_within_pop.csv")
-write_csv(tidy_pairs_enrich, "models/07_overall_bias/contrasts_tissue_within_pop.csv")
-
-# Population within Tissue
-em_enrich_pop <- emmeans(m_enrich_int, ~ Population | Tissue, type = "response")
-em_enrich_pop
-pairs(em_enrich_pop, adjust = "tukey")
-
-tidy_em_enrich_pop <- broom::tidy(em_enrich_pop, conf.int = TRUE)
-tidy_pairs_enrich_pop <- broom::tidy(pairs(em_enrich_pop, adjust = "tukey"), conf.int = TRUE)
-write_csv(tidy_em_enrich_pop, "models/07_overall_bias/emmeans_pop_within_tissue.csv")
-write_csv(tidy_pairs_enrich_pop, "models/07_overall_bias/contrasts_pop_within_tissue.csv")
-
-
-## e. Plots -----------------------------------------------------------------------------
-
-fig_enrich <- as.data.frame(em_enrich) %>%
-  ggplot(aes(x = Population, y = prob, colour = Tissue)) +
-  geom_pointrange(aes(ymin = asymp.LCL, ymax = asymp.UCL), position = position_dodge(width = 0.4), size = 0.6) +
-  geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey40") +
-  labs(x = NULL, y = "Predicted probability of A-biased") +
-  theme_bw(base_size = 12)
-ggsave("models/07_overall_bias/predicted_probability.png", fig_enrich, width = 6, height = 4, dpi = 300)
-fig_enrich
-
-pdf("models/07_overall_bias/comparison_arrows.pdf", width = 8, height = 6)
-plot(em_enrich, comparisons = TRUE) + theme_bw()
-dev.off()
-
-
-# 8. Does direction (A- vs B-biased) influence HEB magnitude? -------------------------
+# 7. Does direction (A- vs B-biased) influence HEB magnitude? -------------------------
 
 ## a. Models --------------------------------------------------------------------------
 
@@ -593,7 +523,8 @@ pdf("models/08_direction/diagnostics_m_glmm_dir.pdf", width = 10, height = 12)
 check_model(m_glmm_dir)
 dev.off()
 
-pdf("models/08_direction/diagnostics_m_glmm_dir_int.pdf", width = 10, height = 12)
+#dir.create("dir_int", showWarnings = FALSE, recursive = TRUE)
+pdf("dir_int/diagnostics_m_glmm_dir_int.pdf", width = 10, height = 12)
 check_model(m_glmm_dir_int)
 dev.off()
 
@@ -811,7 +742,7 @@ fig_interaction
 ggsave("models/08_direction/interaction_plot.png", fig_interaction, width = 8, height = 4, dpi = 300)
 
 
-# 9. HEB_mag_A and HEB_mag_B as separate response variables ---------------------------
+# Discontinued 7b. HEB_mag_A and HEB_mag_B as separate response variables ---------------------------
 
 heb_A <- heb %>% filter(direction == "A_biased") %>% mutate(HEB_mag_A = HEB_mag)
 heb_B <- heb %>% filter(direction == "B_biased") %>% mutate(HEB_mag_B = HEB_mag)
@@ -1009,7 +940,7 @@ ggsave("models/09_split_response/interaction_plot_B9.png", fig_interaction_B9, w
 
 
 
-# 25.8.2026 --------------------------------------------------------------------
+# 8. HEB_mag (25.8.26) --------------------------------------------------------------------
 
 m_glmm_dir_2 <- glmmTMB(HEB_mag ~ (Population + Tissue + direction)^2 + log2(baseMean) + (1 | OG),
                         data = heb, family = Gamma(link = "log"))
@@ -1040,7 +971,7 @@ plotResiduals(res, form = heb$Population)
 plotResiduals(res, form = heb$Tissue)
 
 
-# m_glmm_dir_6 ------------------------------------------------------------
+## m_glmm_dir_6 ------------------------------------------------------------
 
 m_glmm_dir_6 <- glmmTMB(HEB_mag ~ Population + Tissue + Population:Tissue + log2(baseMean) + (1 | OG),
                         data = heb, family = Gamma(link = "log"), dispformula = ~Population*Tissue)
@@ -1065,7 +996,7 @@ aic_table
 
 dir.create("models/09_m_glmm_dir_6", recursive = TRUE, showWarnings = FALSE)
 
-## a. Marginal emmeans (no interaction) ---------------------------------------
+### a. Marginal emmeans (no interaction) ---------------------------------------
 
 em_population_6 <- emmeans(m_glmm_dir_6, ~ Population, type = "response")
 em_population_6
@@ -1080,7 +1011,7 @@ write_csv(as.data.frame(pairs(em_population_6, adjust = "tukey")), "models/09_m_
 write_csv(as.data.frame(em_tissue_6), "models/09_m_glmm_dir_6/emmeans_tissue.csv")
 write_csv(as.data.frame(pairs(em_tissue_6)), "models/09_m_glmm_dir_6/contrasts_tissue.csv")
 
-## b. Interaction emmeans -------------------------------------------------
+### b. Interaction emmeans -------------------------------------------------
 
 # Population | Tissue
 em_pop_by_tissue_6 <- emmeans(m_glmm_dir_6, specs = pairwise ~ Population | Tissue,
@@ -1095,7 +1026,7 @@ em_tissue_by_pop_6$contrasts
 write_csv(as.data.frame(em_pop_by_tissue_6$contrasts), "models/09_m_glmm_dir_6/contrasts_pop_by_tissue.csv")
 write_csv(as.data.frame(em_tissue_by_pop_6$contrasts), "models/09_m_glmm_dir_6/contrasts_tissue_by_pop.csv")
 
-## c. Plots ----------------------------------------------------------------
+### c. Plots ----------------------------------------------------------------
 
 # Coefficient plot
 fig_coef_6 <- sjPlot::plot_model(m_glmm_dir_6, show.values = TRUE, value.offset = 0.3, title = "") +
@@ -1141,7 +1072,7 @@ fig_interaction_6
 ggsave("models/09_m_glmm_dir_6/interaction_plot.png", fig_interaction_6, width = 7, height = 4, dpi = 300)
 
 
-# Filter to strongly-biased genes, refit model -------------------------------
+## m_glmm_dir_7 - Filter to strongly-biased genes, refit model -------------------------------
 
 heb_hebmag_high <- heb %>% filter(HEB_mag > 1)
 dim(heb_hebmag_high)
@@ -1164,7 +1095,7 @@ plotResiduals(res7, form = heb_hebmag_high$Tissue)
 
 dir.create("models/10_m_glmm_dir_7", recursive = TRUE, showWarnings = FALSE)
 
-## a. Marginal emmeans (no interaction) ---------------------------------------
+### a. Marginal emmeans (no interaction) ---------------------------------------
 
 em_population_7 <- emmeans(m_glmm_dir_7, ~ Population, type = "response")
 em_population_7
@@ -1179,7 +1110,7 @@ write_csv(as.data.frame(pairs(em_population_7, adjust = "tukey")), "models/10_m_
 write_csv(as.data.frame(em_tissue_7), "models/10_m_glmm_dir_7/emmeans_tissue.csv")
 write_csv(as.data.frame(pairs(em_tissue_7)), "models/10_m_glmm_dir_7/contrasts_tissue.csv")
 
-## b. Interaction emmeans -------------------------------------------------
+### b. Interaction emmeans -------------------------------------------------
 
 # Population | Tissue
 em_pop_by_tissue_7 <- emmeans(m_glmm_dir_7, specs = pairwise ~ Population | Tissue,
@@ -1194,7 +1125,7 @@ em_tissue_by_pop_7$contrasts
 write_csv(as.data.frame(em_pop_by_tissue_7$contrasts), "models/10_m_glmm_dir_7/contrasts_pop_by_tissue.csv")
 write_csv(as.data.frame(em_tissue_by_pop_7$contrasts), "models/10_m_glmm_dir_7/contrasts_tissue_by_pop.csv")
 
-## c. Plots ----------------------------------------------------------------
+### c. Plots ----------------------------------------------------------------
 
 # Coefficient plot
 fig_coef_7 <- sjPlot::plot_model(m_glmm_dir_7, show.values = TRUE, value.offset = 0.3, title = "") +
@@ -1237,6 +1168,14 @@ fig_interaction_7 <- ggplot(em_int_df_7, aes(x = Population, y = response, colou
   theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
 fig_interaction_7
 ggsave("models/10_m_glmm_dir_7/interaction_plot.png", fig_interaction_7, width = 7, height = 4, dpi = 300)
+
+
+
+
+
+
+
+
 
 
 

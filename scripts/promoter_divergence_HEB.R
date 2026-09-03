@@ -1,3 +1,4 @@
+# ATTEMPTED BELOW SCRIPT WITH 500 BP AND 2000 BP PUTATIVE PROMOTER LENGTH
 
 # Load libraries ----------------------------------------------------------
 
@@ -5,23 +6,13 @@ library(ape)
 library(tidyverse)
 library(glue)
 library(patchwork)
+library(phangorn)
 
 setwd("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence")
 
-# ATTEMPTED BELOW SCRIPT WITH 500 BP AND 2000 BP PUTATIVE PROMOTER LENGTH
-
-# Set directories -------------------------------------------------------------
-
-lineages <- c("AXG", "AXP", "AXI")
-aligned_root <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/aligned"
-qc_dir <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/qc"
-out_dir <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/outputs"
-deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/commonOrtho_paj0.5_min10counts"
-
-dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-
-
 # Load HEB results --------------------------------------------------------
+
+deseq2_dir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts"
 
 # DESeq2 results prefix
 lineages <- c("AXG", "AXP", "AXI")
@@ -60,21 +51,106 @@ heb_raw <- populations %>%
     load_deseq2_results(Lineage, deseq2_prefix, tissue))
 
 head(heb_raw)
-dim(heb_raw)
+dim(heb_raw) # 23416 x 8
+
+# Consistent naming of HEB genes
+heb_raw <- heb_raw %>%
+  mutate(dominance_clean = case_when(
+    str_detect(dominance, "^A1?_dominant$") ~ "A_dominant",
+    str_detect(dominance, "^B1?_dominant$") ~ "B_dominant",
+    dominance == "Nondominant" ~ "Nondominant",
+    TRUE ~ dominance
+  ))
+
+heb_raw %>% dplyr::count(Population, dominance_clean)
 
 
+# Shared thresholds and helper functions (used across 500bp/1000bp/2000bp) --
 
-# QC alignments before filtering -----------------------------------------------------------
+# Distance-value filter
+TN93_MIN <- 0.01     # drop tn93_distance < 0.01 (uninformative, no divergence detected)
+TN93_MAX <- 1.0   # drop saturated/unstable TN93 estimates - unreliable past this point
 
-compute_qc_for_lineage <- function(lineage) {
-  aligned_dir <- file.path(aligned_root, lineage)
-  files <- list.files(aligned_dir, pattern = "_aligned\\.fasta$", full.names = TRUE)
+# Report actual pval in plot
+format_pval_full <- function(p) {
+  if (is.na(p)) return("NA")
+  if (p < 0.0001) {
+    formatC(p, format = "e", digits = 2)
+  } else {
+    formatC(p, format = "f", digits = 4)
+  }
+}
+
+# Scatter plot: |log2FC| vs TN93 promoter divergence for all genes
+plot_divergence_vs_lfc <- function(df, stats_row, panel_title = NULL) {
+  df <- df %>% filter(!is.na(tn93_distance), !is.na(abs_lfc))
+  
+  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}")
+  
+  ggplot(df, aes(x = abs_lfc, y = tn93_distance)) +
+    geom_point(aes(color = heb_category), size = 1, alpha = 0.5) +
+    geom_smooth(method = "lm", color = "#B0413E", se = TRUE, linewidth = 0.7) +
+    scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
+    scale_y_continuous(expand = expansion(mult = c(0.03, 0.12))) +
+    scale_x_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+    labs(x = "|log2 fold change| (A vs B)", y = "promoter TN93 distance", title = panel_title) +
+    annotate("text", x = Inf, y = Inf, label = label_text, hjust = 1.05, vjust = 1.1,
+             size = 3.4, fontface = "italic", lineheight = 0.9) +
+    theme_bw(base_size = 13) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+          plot.title = element_text(hjust = 0.5, size = 13),
+          plot.margin = margin(t = 10, r = 15, b = 10, l = 10),
+          axis.text = element_text(color = "black"), legend.position = "bottom")
+}
+
+# Plot: promoter divergence vs |HEB| for HEB genes only
+# x = tn93_distance, y = abs_lfc, n = no of orthologs
+
+plot_hebonly_swapped <- function(df, stats_row, panel_title = NULL) {
+  df <- df %>% filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased")
+  
+  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}\nn = {stats_row$n}")
+  
+  ggplot(df, aes(x = tn93_distance, y = abs_lfc)) +
+    geom_point(color = "#4472C4", size = 1, alpha = 0.5) +
+    geom_smooth(method = "lm", color = "#B0413E", se = TRUE, linewidth = 0.7) +
+    scale_y_continuous(expand = expansion(mult = c(0.03, 0.12))) +
+    scale_x_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+    labs(x = "promoter TN93 distance", y = "|log2 fold change| (A vs B)", title = panel_title) +
+    annotate("text", x = Inf, y = Inf, label = label_text, hjust = 1.05, vjust = 1.1,
+             size = 3.4, fontface = "italic", lineheight = 0.9) +
+    theme_bw(base_size = 13) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+          plot.title = element_text(hjust = 0.5, size = 13),
+          plot.margin = margin(t = 10, r = 15, b = 10, l = 10),
+          axis.text = element_text(color = "black"))
+}
+
+
+# 500 bp PROMOTER DIVERGENCE  --------------------------------------------
+
+aligned_root_500 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/gblocks/"
+qc_dir_500 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/qc"
+out_dir_500 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/3_outputs_gblocks/"
+
+dir.create(out_dir_500, showWarnings = FALSE, recursive = TRUE)
+
+
+## 1. QC alignments before filtering ---------------------------------------
+
+compute_qc_for_lineage_500 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_500, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
   message(glue("{lineage}: {length(files)} aligned pairs found"))
   
   # loops through each alignment
-  map_dfr(files, function(f) {
+  map_dfr(seq_along(files), function(i) {
+    f <- files[i]
+    if (i %% 500 == 0) message(glue("  {i}/{length(files)}"))
     # extract OG ID
-    og <- str_remove(basename(f), "_aligned\\.fasta$")
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
     # read alignment with read.dna
     aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
     # if reading fails (NULL) or <2 sequences in alignment, then a return NA
@@ -127,12 +203,12 @@ compute_qc_for_lineage <- function(lineage) {
   })
 }
 
-qc_table <- map_dfr(lineages, compute_qc_for_lineage)
-qc_table
+qc_table_500 <- read_tsv(file.path(out_dir_500, "promoter500bp_alignment_qc.tsv"), show_col_types = FALSE)
+#qc_table_500 <- map_dfr(lineages, compute_qc_for_lineage_500)
+qc_table_500
+#write_tsv(qc_table_500, file.path(out_dir_500, "promoter500bp_alignment_qc.tsv"))
 
-write_tsv(qc_table, file.path(out_dir, "promoter_alignment_qc.tsv"))
-
-qc_table %>%
+qc_table_500 %>%
   group_by(Lineage) %>%
   summarise(
     n = n(),
@@ -144,49 +220,61 @@ qc_table %>%
   ) %>%
   print()
 
-ggplot(qc_table, aes(x = coverage)) +
+# how much is ungapped
+ggplot(qc_table_500, aes(x = coverage)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Coverage - before filtering") +
+  labs(title = "Coverage - before filtering (500bp)") +
   theme_bw()
+#ggsave(file.path(qc_dir_500, "qc_coverage_histogram.png"), width = 10, height = 8, dpi = 300)
 
-ggsave(file.path(qc_dir, "qc_coverage_histogram.png"), width = 10, height = 8, dpi = 300)
 
-
-ggplot(qc_table, aes(x = pct_identity)) +
+# how similar/dissimilar are the two sequences
+ggplot(qc_table_500, aes(x = pct_identity)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Percent identity - before filtering") +
+  labs(title = "Percent identity - before filtering (500bp)") +
   theme_bw()
+#ggsave(file.path(qc_dir_500, "qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
 
-ggsave(file.path(qc_dir, "qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
 
-
-ggplot(qc_table, aes(x = valid_sites)) +
+# how many are informative (ungapped, aligned) sites that can be used for divergence estimation 
+ggplot(qc_table_500, aes(x = valid_sites)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Valid sites - before filtering") +
+  labs(title = "Valid sites - before filtering (500bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_500, "qc_valid_sites_histogram.png"), width = 10, height = 6, dpi = 300)
+
+
+## 2. QC after filtering --------------------------------------------
+
+# Where does the retention curve bend - 200 bp is less conservative so I'll try that
+retention_by_threshold <- tibble(threshold = seq(0, 500, by = 25)) %>%
+  rowwise() %>%
+  mutate(n_retained = sum(qc_table_500$valid_sites > threshold, na.rm = TRUE)) %>%
+  ungroup()
+
+ggplot(retention_by_threshold, aes(x = threshold, y = n_retained)) +
+  geom_line() + geom_point() +
+  labs(x = "valid_sites threshold", y = "N alignments retained",
+       title = "Retention vs valid_sites threshold (500bp)") +
   theme_bw()
 
-ggsave(file.path(qc_dir, "qc_valid_sites_histogram.png"), width = 10, height = 6, dpi = 300)
+# Filtering for 200 bp 
+VALID_SITES_MIN_500 <- 200
 
+qc_table_filtered_500 <- qc_table_500 %>%
+  filter(valid_sites > VALID_SITES_MIN_500, pct_identity > 70)
 
-# QC after filtering ------------------------------------------------------
+nrow(qc_table_filtered_500) #9739
+nrow(qc_table_filtered_500) / nrow(qc_table_500) #~50% retained
 
-# Apply filter: 1000 bp retained, pct identity > 50
-qc_table_filtered <- qc_table %>%
-  filter(valid_sites > 250, pct_identity > 50)
-
-# check retention
-nrow(qc_table_filtered)
-nrow(qc_table_filtered) / nrow(qc_table)
-
-qc_table_filtered %>%
+qc_table_filtered_500 %>%
   group_by(Lineage) %>%
   summarise(n = n(), pct_retained = round(100*n/6528, 1))
 
-# Summary and plot AFTER filtering
-qc_table_filtered %>%
+qc_table_filtered_500 %>%
   group_by(Lineage) %>%
   summarise(
     n = n(),
@@ -196,48 +284,42 @@ qc_table_filtered %>%
     median_pct_identity = median(pct_identity, na.rm = TRUE)
   )
 
-ggplot(qc_table_filtered, aes(x = coverage)) +
+ggplot(qc_table_filtered_500, aes(x = coverage)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Coverage - after filtering") +
+  labs(title = "Coverage - after filtering (500bp)") +
   theme_bw()
 
-ggplot(qc_table_filtered, aes(x = pct_identity)) +
+ggplot(qc_table_filtered_500, aes(x = pct_identity)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Percent identity - after filtering") +
+  labs(title = "Percent identity - after filtering (500bp)") +
   theme_bw()
 
-ggsave(file.path(qc_dir, "filt_qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
+#ggsave(file.path(qc_dir_500, "filt_qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
 
-ggplot(qc_table_filtered, aes(x = valid_sites)) +
+ggplot(qc_table_filtered_500, aes(x = valid_sites)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Valid sites - after filtering") +
+  labs(title = "Valid sites - after filtering (500bp)") +
   theme_bw()
 
 
+## 3. Nucleotide distance -----------------------------------------------
 
-# Nucleotide distance -----------------------------------------------------
-
-# Compute distances (p-distance, JC69, K80) for every alignment
-compute_distances_for_lineage <- function(lineage) {
-  aligned_dir <- file.path(aligned_root, lineage)
-  files <- list.files(aligned_dir, pattern = "_aligned\\.fasta$", full.names = TRUE)
+compute_distances_for_lineage_500 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_500, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
   
-  # read alignments
   map_dfr(files, function(f) {
-    og <- str_remove(basename(f), "_aligned\\.fasta$")
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
     aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
     
-    # if empty alignments or not 2 sequences, then report as NA
     if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
       return(tibble(OG = og, Lineage = lineage, p_distance = NA_real_,
                     jc69_distance = NA_real_, k80_distance = NA_real_))
     }
     
-    # wraps dist.dna so it can be called with three different models
-    # without repeating the tryCatch each time
     get_dist <- function(model) {
       tryCatch(
         dist.dna(aln, model = model, pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
@@ -249,99 +331,136 @@ compute_distances_for_lineage <- function(lineage) {
       OG = og, Lineage = lineage,
       p_distance = get_dist("raw"),
       jc69_distance = get_dist("JC69"),
-      k80_distance = get_dist("K80")
+      k80_distance = get_dist("K80"),
+      tn93_distance = get_dist("TN93")
     )
   })
 }
 
-promoter_divergence <- map_dfr(lineages, compute_distances_for_lineage)
-promoter_divergence
+promoter_divergence_500 <- map_dfr(lineages, compute_distances_for_lineage_500)
+promoter_divergence_500
 
 
-# Distance-value filter
-
-K80_MIN <- 0     # drop k80_distance == 0 (uninformative, no divergence detected)
-K80_MAX <- 1.0   # drop saturated/unstable K80 estimates (near the 0.75 p-distance
-# ceiling, K80 can blow up toward infinity - unreliable past this point)
-
-promoter_divergence <- promoter_divergence %>%
+# Distance-value filter - 500bp
+promoter_divergence_500 <- promoter_divergence_500 %>%
   mutate(
-    passes_distance_qc = !is.na(k80_distance) &
-      k80_distance > K80_MIN &
-      k80_distance < K80_MAX
+    passes_distance_qc = !is.na(tn93_distance) &
+      tn93_distance > TN93_MIN &
+      tn93_distance < TN93_MAX
   )
 
-n_total  <- nrow(promoter_divergence)
-n_passed <- sum(promoter_divergence$passes_distance_qc)
-message(glue("Distance QC: {n_passed}/{n_total} pass ({round(100*n_passed/n_total,1)}%)")) #Distance QC: 11565/19584 pass (59.1%)
+n_total_500  <- nrow(promoter_divergence_500)
+n_passed_500 <- sum(promoter_divergence_500$passes_distance_qc)
+message(glue("Distance QC (500bp): {n_passed_500}/{n_total_500} pass ({round(100*n_passed_500/n_total_500,1)}%)"))
 
 
-# Combine alignment-quality QC (qc_table_filtered) and distance-value QC ------
-# to get the final filtered set - both layers must pass
+# Combine alignment-quality QC and distance-value QC 
+divergence_unfiltered_500 <- promoter_divergence_500
 
-divergence_unfiltered <- promoter_divergence
-
-divergence_filtered <- promoter_divergence %>%
+divergence_filtered_500 <- promoter_divergence_500 %>%
   filter(passes_distance_qc) %>%
-  semi_join(qc_table_filtered, by = c("OG", "Lineage"))
+  semi_join(qc_table_filtered_500, by = c("OG", "Lineage"))
 
-nrow(divergence_filtered)
-nrow(divergence_filtered) / nrow(promoter_divergence) #0.53
+nrow(divergence_filtered_500) #9634
+nrow(divergence_filtered_500) / nrow(promoter_divergence_500) #~50%
 
-divergence_filtered %>%
+divergence_filtered_500 %>%
   group_by(Lineage) %>%
   summarise(n = n(), pct_retained = round(100*n/6528, 1))
 
-write_tsv(divergence_filtered, file.path(out_dir, "promoter_divergence_filtered.tsv"))
+write_tsv(divergence_filtered_500, file.path(out_dir_500, "promoter_divergence_filtered.tsv"))
 
 
-# Summary and histograms: unfiltered vs filtered k80_distance -----------------
 
-divergence_unfiltered %>%
+## 3b. discontinued - GTR+Gamma distance --------------------------------------------------------
+
+# phangorn::dist.ml, alpha fixed at 0.5 applied to the Gblocks-trimmed 500bp promoter alignments 
+
+compute_gtr_gamma_for_lineage_500 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_500, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
+  
+  map_dfr(files, function(f) {
+    # extract file basename
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
+    # read fasta sequences in the alignments
+    aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
+    
+    # check that alignment is not empty and that there's two orthologs aligned, or else return NA
+    if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+      return(tibble(OG = og, Lineage = lineage, gtr_gamma_distance = NA_real_))
+    }
+    
+    # compute GTR-gamma distances
+    gtr_gamma_dist <- tryCatch({
+      # transforms DNA sequence into phyDat format
+      phy_aln <- as.phyDat(aln, type = "DNA")
+      # calculates distance using GTR substitution model
+      # k=4 means it is approximated using 4 discrete rate categories based on how fast/slow they evolve
+      # gamma shape parameter *which accounts for different substitution rates at different sites) is set to 0.5
+      d <- dist.ml(phy_aln, model = "GTR", k = 4, shape = 0.5)
+      # extract the distance between the first and second sequence
+      as.matrix(d)[1, 2]
+    }, error = function(e) NA_real_)
+    
+    tibble(OG = og, Lineage = lineage, gtr_gamma_distance = gtr_gamma_dist)
+  })
+}
+
+promoter_gtr_gamma_500 <- map_dfr(lineages, compute_gtr_gamma_for_lineage_500)
+promoter_gtr_gamma_500
+# Shows all NAs........
+#write_tsv(promoter_gtr_gamma_500, file.path(out_dir_500, "promoter_gtr_gamma_distances.tsv"))
+
+## 4. Summary: unfiltered vs filtered k80_distance --------------------
+
+divergence_unfiltered_500 %>%
   group_by(Lineage) %>%
   summarise(n = n(), median_p = median(p_distance, na.rm = TRUE),
             median_jc69 = median(jc69_distance, na.rm = TRUE),
             median_k80 = median(k80_distance, na.rm = TRUE), 
             max_p = max(p_distance, na.rm = TRUE))
 
-ggplot(divergence_unfiltered, aes(x = k80_distance)) +
+ggplot(divergence_unfiltered_500, aes(x = k80_distance)) +
   geom_histogram(bins = 60) +
   geom_vline(xintercept = K80_MAX, linetype = "dashed", color = "red") +
   facet_wrap(~Lineage) +
-  labs(title = "k80-distance - unfiltered") +
+  labs(title = "k80-distance - unfiltered (500bp)") +
   theme_bw()
 
-ggsave(file.path(out_dir, "k80_distance_unfiltered.png"), width = 10, height = 4, dpi = 300)
+#ggsave(file.path(out_dir_500, "k80_distance_unfiltered.png"), width = 10, height = 4, dpi = 300)
 
-divergence_filtered %>%
+divergence_filtered_500 %>%
   group_by(Lineage) %>%
   summarise(n = n(), median_p = median(p_distance, na.rm = TRUE),
             median_jc69 = median(jc69_distance, na.rm = TRUE),
-            median_k80 = median(k80_distance, na.rm = TRUE), max_p = max(p_distance, na.rm = TRUE))
+            median_k80 = median(k80_distance, na.rm = TRUE), 
+            median_t93 = median(tn93_distance, na.rm = TRUE), 
+            max_p = max(p_distance, na.rm = TRUE))
 
-ggplot(divergence_filtered, aes(x = k80_distance)) +
+ggplot(divergence_filtered_500, aes(x = tn93_distance)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "k80-distance - filtered") +
+  labs(title = "t93-distance - filtered (500bp)") +
   theme_bw()
 
-ggsave(file.path(out_dir, "k80_distance_filtered.png"), width = 10, height = 4, dpi = 300)
+#ggsave(file.path(out_dir_500, "t93_distance_filtered.png"), width = 10, height = 4, dpi = 300)
 
 
-# Combine unfiltered and filtered distances, tagged by dataset ----------------
+# Combine unfiltered and filtered distances
 
-divergence_unfiltered <- divergence_unfiltered %>% mutate(dataset = "Unfiltered")
-divergence_filtered   <- divergence_filtered   %>% mutate(dataset = "Filtered")
+divergence_unfiltered_500 <- divergence_unfiltered_500 %>% mutate(dataset = "Unfiltered")
+divergence_filtered_500   <- divergence_filtered_500   %>% mutate(dataset = "Filtered")
 
-divergence_combined <- bind_rows(divergence_unfiltered, divergence_filtered) %>%
+divergence_combined_500 <- bind_rows(divergence_unfiltered_500, divergence_filtered_500) %>%
   mutate(dataset = factor(dataset, levels = c("Unfiltered", "Filtered")))
 
-divergence_combined$dataset %>% table()
+divergence_combined_500$dataset %>% table()
 
 
-# Merge with HEB results -------------------------------------------------------
+## 5. Merge with HEB results ---------------------------------------------
 
-merged <- divergence_combined %>%
+merged_500 <- divergence_combined_500 %>%
   inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
   mutate(
     abs_lfc = abs(log2FoldChange),
@@ -350,17 +469,17 @@ merged <- divergence_combined %>%
       factor(levels = c("Unbiased", "Biased"))
   )
 
-message(glue("Merged dataset: {nrow(merged)} rows across Unfiltered + Filtered"))
+message(glue("Merged dataset (500bp): {nrow(merged_500)} rows across Unfiltered + Filtered"))
 
 
-# Correlation tests, per dataset x population x tissue ------------------------
+## 6. Correlation tests ------------------------------------------------------
 
-cor_by_group <- merged %>%
-  filter(!is.na(k80_distance), !is.na(abs_lfc)) %>%
+cor_by_group_500 <- merged_500 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc)) %>%
   group_by(dataset, Lineage, Population, Tissue) %>%
   summarise(
-    rho = suppressWarnings(cor.test(abs_lfc, k80_distance, method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(abs_lfc, k80_distance, method = "spearman"))$p.value,
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
     n   = n(),
     .groups = "drop"
   ) %>%
@@ -368,18 +487,18 @@ cor_by_group <- merged %>%
   mutate(p_adj = p.adjust(p, method = "BH")) %>%
   ungroup()
 
-print(cor_by_group)
-write_tsv(cor_by_group, file.path(out_dir, "correlation_by_dataset_population_tissue.tsv"))
+print(cor_by_group_500)
+write_tsv(cor_by_group_500, file.path(out_dir_500, "correlation_by_dataset_population_tissue.tsv"))
 
 
-wilcox_by_group <- merged %>%
-  filter(!is.na(k80_distance)) %>%
+wilcox_by_group_500 <- merged_500 %>%
+  filter(!is.na(tn93_distance)) %>%
   group_by(dataset, Lineage, Population, Tissue) %>%
   mutate(heb_cat_clean = droplevels(heb_category)) %>%
   summarise(
     n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
     wilcox_p = if (n_categories >= 2) {
-      tryCatch(wilcox.test(k80_distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+      tryCatch(wilcox.test(tn93_distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
     } else {
       NA_real_
     },
@@ -391,38 +510,183 @@ wilcox_by_group <- merged %>%
   mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH")) %>%
   ungroup()
 
-print(wilcox_by_group)
-write_tsv(wilcox_by_group, file.path(out_dir, "wilcoxon_by_dataset_population_tissue.tsv"))
+print(wilcox_by_group_500)
+#write_tsv(wilcox_by_group_500, file.path(out_dir_500, "wilcoxon_by_dataset_population_tissue.tsv"))
 
 
+## 7. Plots --------------------------------------------------------------------
 
+# Scatter plot: all genes
+og_groups_500 <- merged_500 %>% distinct(dataset, Population, Tissue) %>% arrange(dataset, Population, Tissue)
 
-# Plot: promoter divergence vs log2FC, one figure per dataset ------------------
+divergence_lfc_plots_500 <- pmap(og_groups_500, function(dataset, Population, Tissue) {
+  df_sub <- merged_500 %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_500 %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
+  plot_divergence_vs_lfc(df_sub, stats_row, panel_title = glue("{dataset}: {Population} ({Tissue})"))
+})
+names(divergence_lfc_plots_500) <- glue("{og_groups_500$dataset}_{og_groups_500$Population}_{og_groups_500$Tissue}")
 
-format_pval_full <- function(p) {
-  if (is.na(p)) return("NA")
-  if (p < 0.0001) {
-    formatC(p, format = "e", digits = 2)
-  } else {
-    formatC(p, format = "f", digits = 4)
-  }
+for (ds in c("Unfiltered", "Filtered")) {
+  ds_plots <- divergence_lfc_plots_500[str_detect(names(divergence_lfc_plots_500), paste0("^", ds, "_"))]
+  fig <- wrap_plots(ds_plots, ncol = 2) + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+  ggsave(file.path(out_dir_500, glue("promoter_divergence_vs_LFC_{ds}_all_panels.png")), fig, width = 12, height = 14, dpi = 300)
 }
 
-og_groups <- merged %>% distinct(dataset, Population, Tissue) %>% arrange(dataset, Population, Tissue)
+
+# Bar plot: promoter divergence vs HEB category 
+
+DATASET_TO_PLOT_500 <- "Filtered"
+
+plot_data_500 <- merged_500 %>%
+  filter(dataset == DATASET_TO_PLOT_500, !is.na(tn93_distance)) %>%
+  mutate(heb_category = droplevels(heb_category))
+
+summary_all_500 <- plot_data_500 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
+  )
+
+wilcox_labels_500 <- wilcox_by_group_500 %>%
+  filter(dataset == DATASET_TO_PLOT_500) %>%
+  mutate(p_label = glue("P = {map_chr(wilcox_p_adj, format_pval_full)}"))
+
+plot_mean_bar_by_tissue_500 <- function(tissue_name) {
+  df_sub <- summary_all_500 %>% filter(Tissue == tissue_name)
+  p_labs <- wilcox_labels_500 %>% filter(Tissue == tissue_name)
+  
+  y_max <- max(df_sub$mean_val + df_sub$se_val, na.rm = TRUE)
+  y_upper <- ceiling((y_max * 1.3) / 0.05) * 0.05
+  
+  ggplot(df_sub, aes(x = Population, y = mean_val, fill = heb_category)) +
+    geom_col(position = position_dodge(width = 0.7), width = 0.6, color = "black", linewidth = 0.4) +
+    geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                  position = position_dodge(width = 0.7), width = 0.15, linewidth = 0.5) +
+    geom_point(aes(y = median_val, group = heb_category), position = position_dodge(width = 0.7),
+               shape = 23, size = 2, fill = "white", color = "black", stroke = 0.5) +
+    geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+              position = position_dodge(width = 0.7), vjust = -0.6, size = 2.2) +
+    geom_text(data = p_labs, aes(x = Population, y = y_max * 1.25, label = p_label),
+              inherit.aes = FALSE, size = 2.4, fontface = "italic") +
+    scale_fill_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
+    scale_y_continuous(breaks = seq(0, y_upper, by = 0.05), limits = c(0, y_upper), expand = expansion(mult = c(0, 0.02))) +
+    labs(x = NULL, y = "promoter TN93 distance",
+         title = glue("Promoter divergence vs HEB category - {tissue_name} ({DATASET_TO_PLOT_500} - min 70 pct_identity & 200 valid_sites, 500bp promoter)")) +
+    theme_bw(base_size = 9) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+          plot.title = element_text(hjust = 0.5, size = 10),
+          axis.text = element_text(color = "black", size = 8),
+          axis.title = element_text(size = 9),
+          legend.position = "bottom",
+          legend.text = element_text(size = 8),
+          legend.title = element_text(size = 8))
+}
+
+mean_bar_legs_500  <- plot_mean_bar_by_tissue_500("legs")
+mean_bar_ovary_500 <- plot_mean_bar_by_tissue_500("ovary")
+
+ggsave(file.path(out_dir_500, glue("promoter_divergence_bar_mean_legs_{DATASET_TO_PLOT_500}.png")), mean_bar_legs_500, width = 9, height = 6, dpi = 300)
+ggsave(file.path(out_dir_500, glue("promoter_divergence_bar_mean_ovary_{DATASET_TO_PLOT_500}.png")), mean_bar_ovary_500, width = 9, height = 6, dpi = 300)
+
+# Bar plot: all 4 bars per population (Legs-Unbiased, Legs-Biased, Ovary-Unbiased, Ovary-Biased)
+
+summary_all_500_combined <- plot_data_500 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(group_label = interaction(Tissue, heb_category, sep = " - "),
+         group_label = factor(group_label,
+                              levels = c("legs - Unbiased", "legs - Biased",
+                                         "ovary - Unbiased", "ovary - Biased")))
+
+dodge_pos_500 <- position_dodge(width = 0.8)
+
+# Compute label positions: legs pair sits left-of-center, ovary pair sits right-of-center
+# within each Population's 4-bar dodge group
+pop_levels <- levels(factor(summary_all_500_combined$Population))
+
+wilcox_labels_500_combined <- wilcox_by_group_500 %>%
+  filter(dataset == DATASET_TO_PLOT_500) %>%
+  mutate(
+    p_label = glue("P={map_chr(wilcox_p_adj, format_pval_full)}"),
+    x_pos = as.numeric(factor(Population, levels = pop_levels)) +
+      if_else(Tissue == "legs", -0.2, 0.2)
+  )
+
+# y position: just above the taller bar+SE in that Population x Tissue pair
+label_y_500_combined <- summary_all_500_combined %>%
+  group_by(Population, Tissue) %>%
+  summarise(y_pos = max(mean_val + se_val, na.rm = TRUE) * 1.12, .groups = "drop")
+
+wilcox_labels_500_combined <- wilcox_labels_500_combined %>%
+  left_join(label_y_500_combined, by = c("Population", "Tissue"))
+
+y_max_500_combined <- max(summary_all_500_combined$mean_val + summary_all_500_combined$se_val, na.rm = TRUE)
+y_upper_500_combined <- y_max_500_combined * 1.35
+
+bar_500_combined <- ggplot(summary_all_500_combined, aes(x = Population, y = mean_val, fill = group_label, group = group_label)) +
+  geom_col(position = dodge_pos_500, width = 0.7, color = "black", linewidth = 0.4) +
+  geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                position = dodge_pos_500, width = 0.15, linewidth = 0.5) +
+  geom_point(aes(y = median_val), position = dodge_pos_500,
+             shape = 23, size = 1.8, fill = "white", color = "black", stroke = 0.5) +
+  geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+            position = dodge_pos_500, vjust = -0.6, size = 2) +
+  geom_text(data = wilcox_labels_500_combined, aes(x = x_pos, y = y_pos, label = p_label),
+            inherit.aes = FALSE, size = 2.2, fontface = "italic") +
+  scale_fill_manual(values = c(
+    "legs - Unbiased"  = "grey85",
+    "legs - Biased"    = "#4472C4",
+    "ovary - Unbiased" = "grey60",
+    "ovary - Biased"   = "#B0413E"
+  ), name = "Tissue - Category") +
+  scale_y_continuous(limits = c(0, y_upper_500_combined),
+                     breaks = seq(0, y_upper_500_combined, by = 0.01),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = NULL, y = "promoter TN93 distance",
+       title = glue("Promoter divergence vs HEB category, all groups ({DATASET_TO_PLOT_500} - min 70 pct_identity & 200 valid_sites, 500bp promoter)")) +
+  theme_bw(base_size = 10) +
+  theme(panel.grid = element_blank(),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+        plot.title = element_text(hjust = 0.5, size = 10),
+        axis.text = element_text(color = "black", size = 9),
+        axis.title = element_text(size = 10),
+        legend.position = "right",
+        legend.text = element_text(size = 8),
+        legend.title = element_text(size = 8))
+
+bar_500_combined
+
+ggsave(file.path(out_dir_500, glue("promoter_divergence_bar_combined_{DATASET_TO_PLOT_500}.png")), bar_500_combined, width = 12, height = 7, dpi = 300)
 
 
-plot_divergence_vs_lfc <- function(df, stats_row, panel_title = NULL) {
-  df <- df %>% filter(!is.na(k80_distance), !is.na(abs_lfc))
+
+# Plot: promoter divergence vs |HEB|, HEB genes only, with n (500bp)
+# x = abs_lfc, y = tn93_distance
+# restricted to Biased (significant HEB) genes only
+# each panel annotated with rho, P(BH), and n
+
+plot_hebonly_500 <- function(df, stats_row, panel_title = NULL) {
+  df <- df %>% filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased")
   
-  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}")
+  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}\nn = {stats_row$n}")
   
-  ggplot(df, aes(x = abs_lfc, y = k80_distance)) +
-    geom_point(aes(color = heb_category), size = 1, alpha = 0.5) +
+  ggplot(df, aes(x = abs_lfc, y = tn93_distance)) +
+    geom_point(color = "#4472C4", size = 1, alpha = 0.5) +
     geom_smooth(method = "lm", color = "#B0413E", se = TRUE, linewidth = 0.7) +
-    scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
     scale_y_continuous(expand = expansion(mult = c(0.03, 0.12))) +
     scale_x_continuous(expand = expansion(mult = c(0.02, 0.05))) +
-    labs(x = "|log2 fold change| (A vs B)", y = "promoter K80 distance", title = panel_title) +
+    labs(x = "|log2 fold change| (A vs B)", y = "promoter TN93 distance", title = panel_title) +
     annotate("text", x = Inf, y = Inf, label = label_text, hjust = 1.05, vjust = 1.1,
              size = 3.4, fontface = "italic", lineheight = 0.9) +
     theme_bw(base_size = 13) +
@@ -430,282 +694,301 @@ plot_divergence_vs_lfc <- function(df, stats_row, panel_title = NULL) {
           panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
           plot.title = element_text(hjust = 0.5, size = 13),
           plot.margin = margin(t = 10, r = 15, b = 10, l = 10),
-          axis.text = element_text(color = "black"), legend.position = "bottom")
-}
-
-divergence_lfc_plots <- pmap(og_groups, function(dataset, Population, Tissue) {
-  df_sub <- merged %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
-  stats_row <- cor_by_group %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
-  plot_divergence_vs_lfc(df_sub, stats_row, panel_title = glue("{dataset}: {Population} ({Tissue})"))
-})
-names(divergence_lfc_plots) <- glue("{og_groups$dataset}_{og_groups$Population}_{og_groups$Tissue}")
-
-walk2(divergence_lfc_plots, names(divergence_lfc_plots), function(p, name)
-  ggsave(file.path(out_dir, glue("promoter_divergence_vs_LFC_{name}.png")), p, width = 6, height = 5, dpi = 300))
-
-for (ds in c("Unfiltered", "Filtered")) {
-  ds_plots <- divergence_lfc_plots[str_detect(names(divergence_lfc_plots), paste0("^", ds, "_"))]
-  fig <- wrap_plots(ds_plots, ncol = 2) + plot_layout(guides = "collect") & theme(legend.position = "bottom")
-  ggsave(file.path(out_dir, glue("promoter_divergence_vs_LFC_{ds}_all_panels.png")), fig, width = 12, height = 14, dpi = 300)
-}
-
-
-# Plot: promoter divergence vs HEB category, dots + median, per dataset --------
-
-plot_divergence_dots_median <- function(df, stats_row, y_label = "promoter K80 distance", title = NULL,
-                                        colors = c("Unbiased" = "grey80", "Biased" = "#4472C4")) {
-  df <- df %>% filter(!is.na(k80_distance)) %>% mutate(heb_category = droplevels(heb_category))
-  medians <- df %>% group_by(heb_category) %>% summarise(median_val = median(k80_distance), .groups = "drop")
-  y_max <- max(df$k80_distance, na.rm = TRUE)
-  
-  p_label <- glue("P(BH) = {format_pval_full(stats_row$wilcox_p_adj)}")
-  
-  ggplot(df, aes(x = heb_category, y = k80_distance)) +
-    geom_jitter(aes(color = heb_category), width = 0.15, alpha = 0.5, size = 1) +
-    stat_summary(fun = median, geom = "crossbar", width = 0.4, fatten = 0, color = "black", linewidth = 0.7) +
-    geom_text(data = medians, aes(x = heb_category, y = y_max * 1.1, label = paste0("Median: ", round(median_val, 3))),
-              inherit.aes = FALSE, fontface = "bold", size = 3.6) +
-    annotate("text", x = 1.5, y = y_max * 1.25, label = p_label, size = 3.4, fontface = "italic") +
-    scale_color_manual(values = colors) +
-    scale_y_continuous(expand = expansion(mult = c(0.03, 0.3))) +
-    labs(x = NULL, y = y_label, title = title) +
-    theme_bw(base_size = 13) +
-    theme(legend.position = "none", panel.grid = element_blank(),
-          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
-          plot.title = element_text(hjust = 0.5, size = 13),
           axis.text = element_text(color = "black"))
 }
 
-dots_median_plots <- pmap(og_groups, function(dataset, Population, Tissue) {
-  df_sub <- merged %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
-  stats_row <- wilcox_by_group %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
-  plot_divergence_dots_median(df_sub, stats_row, title = glue("{dataset}: {Population} ({Tissue})"))
-})
-names(dots_median_plots) <- glue("{og_groups$dataset}_{og_groups$Population}_{og_groups$Tissue}")
-
-for (ds in c("Unfiltered", "Filtered")) {
-  for (tis in c("legs", "ovary")) {
-    subset_plots <- dots_median_plots[str_detect(names(dots_median_plots), glue("^{ds}_.*_{tis}$"))]
-    fig <- wrap_plots(subset_plots, ncol = 2)
-    ggsave(file.path(out_dir, glue("promoter_divergence_dots_median_{ds}_{tis}.png")), fig, width = 10, height = 8, dpi = 300)
-  }
-}
-
-
-
-# TRIAL WITH 200 bp -------------------------------------------------------
-
-
-#   1. Proximal vs distal window distances (test whether TSS-adjacent
-#      sequence shows a correlation the bulk 2000bp window doesn't)
-#   2. Indel divergence (rate + length), separate from substitution
-#      distance, since dist.dna(pairwise.deletion=TRUE) ignores gaps
-#      entirely and so carries zero indel information
-
-
-# --- Alignment files that passed alignment-quality QC 
-# (restrict both new analyses to the same clean, alignable set used for
-# the filtered K80 analysis, rather than the raw/unfiltered pairs)
-
-passing_files <- qc_table_filtered %>%
-  transmute(Lineage, OG, path = file.path(aligned_root, Lineage, glue("{OG}_aligned.fasta")))
-
-
-# 1. Proximal vs distal window distances
-# Promoter fastas are oriented 5'->3' relative to the gene (bedtools flank
-# -s + getfasta -s), so within each alignment the TSS-proximal end is the
-# LAST columns and the distal end is the FIRST columns, regardless of
-# strand. Double-check this on a couple of known +/- strand genes before
-# trusting it blindly.
-
-WINDOW_BP <- 200  # size of proximal/distal window to test; adjust as needed
-
-get_window_distances <- function(path, og, lineage, window_bp = WINDOW_BP) {
-  # read aln fasta
-  aln <- tryCatch(read.dna(path, format = "fasta"), error = function(e) NULL)
-  # if there aren't 2 seqences then skip
-  if (is.null(aln) || nrow(as.matrix(aln)) != 2) return(NULL)
-  
-  # convert alignment to character matrix and stores the two sequences separately
-  # matrix: rows are position and columns are nucleotide 
-  total_cols <- ncol(as.matrix(aln))
-  n <- min(window_bp, total_cols)
-  
-  # proximal = 200 bp of promoter aln closest to the gene's TSS
-  proximal_idx <- (total_cols - n + 1):total_cols
-  # distal = 200 bp farthest from the TSS i.e., near position ~2000bp (or ~500bp) 
-  distal_idx   <- 1:n
-  
-  get_dist_for <- function(idx) {
-    sub_aln <- aln[, idx]
-    tryCatch(
-      list(
-        p    = dist.dna(sub_aln, model = "raw",  pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
-        jc69 = dist.dna(sub_aln, model = "JC69", pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
-        k80  = dist.dna(sub_aln, model = "K80",  pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2]
-      ),
-      error = function(e) list(p = NA_real_, jc69 = NA_real_, k80 = NA_real_)
-    )
-  }
-  
-  prox  <- get_dist_for(proximal_idx)
-  dist_ <- get_dist_for(distal_idx)
-  
-  tibble(
-    OG = og, Lineage = lineage,
-    proximal_p = prox$p, proximal_jc69 = prox$jc69, proximal_k80 = prox$k80,
-    distal_p   = dist_$p, distal_jc69   = dist_$jc69, distal_k80   = dist_$k80
-  )
-}
-
-window_distances <- passing_files %>%
-  pmap_dfr(function(Lineage, OG, path) get_window_distances(path, OG, Lineage))
-
-head(window_distances)
-
-##write_tsv(window_distances, file.path(out_dir, "promoter_window_distances.tsv"))
-
-window_distances %>%
-  group_by(Lineage) %>%
+cor_by_group_hebonly_500 <- merged_500 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased") %>%
+  group_by(dataset, Lineage, Population, Tissue) %>%
   summarise(
-    n = n(),
-    median_proximal_k80 = median(proximal_k80, na.rm = TRUE),
-    median_distal_k80   = median(distal_k80, na.rm = TRUE)
-  ) %>%
-  print()
-
-# reshape to long form: one row per OG x window(proximal/distal)
-window_merged <- window_distances %>%
-  pivot_longer(
-    cols = c(proximal_p, proximal_jc69, proximal_k80, distal_p, distal_jc69, distal_k80),
-    names_to = c("window", "metric"),
-    names_pattern = "(proximal|distal)_(.*)",
-    values_to = "distance"
-  ) %>%
-  filter(metric == "k80") %>%
-  inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
-  mutate(
-    abs_lfc = abs(log2FoldChange),
-    sig = !is.na(padj) & padj <= 0.05,
-    heb_category = if_else(sig, "Biased", "Unbiased") %>%
-      factor(levels = c("Unbiased", "Biased"))
-  )
-
-head(window_merged)
-
-# correlation, proximal vs distal, per population x tissue
-window_cor <- window_merged %>%
-  filter(!is.na(distance), !is.na(abs_lfc)) %>%
-  group_by(window, Lineage, Population, Tissue) %>%
-  summarise(
-    rho = suppressWarnings(cor.test(abs_lfc, distance, method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(abs_lfc, distance, method = "spearman"))$p.value,
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
     n   = n(),
     .groups = "drop"
   ) %>%
-  group_by(window) %>%
+  group_by(dataset) %>%
   mutate(p_adj = p.adjust(p, method = "BH")) %>%
   ungroup()
 
-print(window_cor)
+print(cor_by_group_hebonly_500)
+#write_tsv(cor_by_group_hebonly_500, file.path(out_dir_500, "correlation_HEBonly_by_dataset_population_tissue.tsv"))
 
-# HEB category comparison, proximal vs distal
-window_wilcox <- window_merged %>%
-  filter(!is.na(distance)) %>%
-  group_by(window, Lineage, Population, Tissue) %>%
-  mutate(heb_cat_clean = droplevels(heb_category)) %>%
-  summarise(
-    n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
-    wilcox_p = if (n_categories >= 2) {
-      tryCatch(wilcox.test(distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
-    } else {
-      NA_real_
-    },
-    n_unbiased = sum(heb_cat_clean == "Unbiased"),
-    n_biased   = sum(heb_cat_clean == "Biased"),
-    .groups = "drop"
-  ) %>%
-  group_by(window) %>%
-  mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH")) %>%
-  ungroup()
+hebonly_plots_500 <- pmap(og_groups_500, function(dataset, Population, Tissue) {
+  df_sub <- merged_500 %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_hebonly_500 %>% filter(dataset == !!dataset, Population == !!Population, Tissue == !!Tissue)
+  plot_hebonly_500(df_sub, stats_row, panel_title = glue("{dataset}: {Population} ({Tissue})"))
+})
 
-print(window_wilcox)
+names(hebonly_plots_500) <- glue("{og_groups_500$dataset}_{og_groups_500$Population}_{og_groups_500$Tissue}")
 
-# quick visual: proximal vs distal, faceted by population/tissue
-ggplot(window_merged, aes(x = abs_lfc, y = distance, color = heb_category)) +
-  geom_point(size = 1, alpha = 0.5) +
-  geom_smooth(method = "lm", se = TRUE, color = "#B0413E", linewidth = 0.7) +
-  facet_grid(window ~ Population + Tissue, scales = "free_y") +
-  scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
-  labs(x = "|log2 fold change| (A vs B)", y = glue("K80 distance ({WINDOW_BP}bp window)")) +
-  theme_bw(base_size = 11) +
-  theme(panel.grid = element_blank(), legend.position = "bottom",
-        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6))
-
-# 2. Indel divergence: event count + total length, per pair
-# dist.dna(..., pairwise.deletion = TRUE) drops every gap column, so the
-# k80/jc69/p distances computed earlier carry zero indel information.
-# This counts contiguous gap runs (indel events) in each sequence and
-# their total length, independent of the substitution-based metrics.
-
-compute_indel_stats <- function(path, og, lineage) {
-  aln <- tryCatch(read.dna(path, format = "fasta"), error = function(e) NULL)
-  if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
-    return(tibble(OG = og, Lineage = lineage, n_indel_events = NA_integer_,
-                  indel_length_total = NA_integer_, indel_rate = NA_real_,
-                  indel_len_prop = NA_real_))
-  }
-  
-  # pulls 2 seqebces as character vectors
-  m <- as.character(as.matrix(aln))
-  seqA <- m[1, ]; seqB <- m[2, ]
-  aln_length <- length(seqA)
-  
-  # count contiguous gap runs (indels) and their total length
-  count_runs <- function(gap_vec) {
-    rl <- rle(gap_vec)
-    tibble(n = sum(rl$values), len = sum(rl$lengths[rl$values]))
-  }
-  
-  # a gap run in seqA = an insertion in seqB relative to seqA, and vice versa
-  # count both directions to get total indel burden for the pair
-  rA <- count_runs(seqA == "-")
-  rB <- count_runs(seqB == "-")
-  
-  n_indel_events     <- rA$n + rB$n
-  indel_length_total <- rA$len + rB$len
-  
-  tibble(
-    OG = og, Lineage = lineage,
-    n_indel_events = n_indel_events,
-    indel_length_total = indel_length_total,
-    indel_rate = n_indel_events / aln_length,          # indel events per aligned bp
-    indel_len_prop = indel_length_total / aln_length   # proportion of alignment that is indel sequence
-  )
+for (ds in c("Unfiltered", "Filtered")) {
+  ds_plots <- hebonly_plots_500[str_detect(names(hebonly_plots_500), paste0("^", ds, "_"))]
+  fig <- wrap_plots(ds_plots, ncol = 2)
+  ggsave(file.path(out_dir_500, glue("promoter_divergence_vs_HEBonly_{ds}_all_panels.png")), fig, width = 12, height = 14, dpi = 300)
 }
 
-indel_stats <- passing_files %>%
-  pmap_dfr(function(Lineage, OG, path) compute_indel_stats(path, OG, Lineage))
 
-head(indel_stats)
+# 1000 bp PROMOTER DIVERGENCE -------------------------------------------------
 
-indel_stats %>%
+aligned_root_1000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_1000bp/gblocks/"
+qc_dir_1000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_1000bp/qc"
+out_dir_1000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_1000bp/3_outputs_gblocks/"
+
+dir.create(out_dir_1000, showWarnings = FALSE, recursive = TRUE)
+
+
+## 1. QC alignments before filtering ---------------------------------------
+
+compute_qc_for_lineage_1000 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_1000, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
+  message(glue("{lineage}: {length(files)} aligned pairs found"))
+  
+  # loops through each alignment
+  map_dfr(seq_along(files), function(i) {
+    f <- files[i]
+    if (i %% 500 == 0) message(glue("  {i}/{length(files)}"))
+    # extract OG ID
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
+    # read alignment with read.dna
+    aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
+    # if reading fails (NULL) or <2 sequences in alignment, then a return NA
+    if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+      return(tibble(OG = og, Lineage = lineage, aln_length = NA_integer_,
+                    valid_sites = NA_integer_, coverage = NA_real_,
+                    gap_proportion = NA_real_, pct_identity = NA_real_))
+    }
+    
+    # convert alignment to character matrix and stores the two sequences separately
+    # matrix: rows are position and columns are nucleotide
+    m <- as.character(as.matrix(aln))
+    seqA <- m[1, ]
+    seqB <- m[2, ]
+    
+    # total alignment length
+    aln_length <- length(seqA)
+    # identify gaps
+    is_gap <- seqA == "-" | seqB == "-"
+    # count aligned sites without gaps
+    valid_sites <- sum(!is_gap)
+    # calculate proportion of gaps in the alignments
+    gap_proportion <- mean(is_gap)
+    
+    # count ungapped sites in each sequences
+    len_A_ungapped <- sum(seqA != "-")
+    len_B_ungapped <- sum(seqB != "-")
+    # use the longer sequence as reference
+    longer_len <- max(len_A_ungapped, len_B_ungapped)
+    # calculate coverage: n aligned bases / length of the longer sequence
+    coverage <- if (longer_len > 0) valid_sites / longer_len else NA_real_
+    
+    # use only non-gap columns to calculate pct identity
+    # note: this is the standard pairwise identity after excluding gaps
+    pct_identity <- if (valid_sites > 0) {
+      100 * sum(seqA[!is_gap] == seqB[!is_gap]) / valid_sites
+    } else {
+      NA_real_
+    }
+    
+    # return QC table with these stats
+    tibble(
+      OG = og, Lineage = lineage,
+      aln_length = aln_length,
+      valid_sites = valid_sites,
+      coverage = coverage,
+      gap_proportion = gap_proportion,
+      pct_identity = pct_identity
+    )
+  })
+}
+
+qc_table_1000 <- map_dfr(lineages, compute_qc_for_lineage_1000)
+qc_table_1000
+#write_tsv(qc_table_1000, file.path(out_dir_1000, "promoter1000bp_alignment_qc.tsv"))
+
+qc_table_1000 %>%
   group_by(Lineage) %>%
   summarise(
     n = n(),
-    median_n_events = median(n_indel_events, na.rm = TRUE),
-    median_indel_len_prop = median(indel_len_prop, na.rm = TRUE)
+    median_coverage = median(coverage, na.rm = TRUE),
+    median_gap_prop = median(gap_proportion, na.rm = TRUE),
+    median_valid_sites = median(valid_sites, na.rm = TRUE),
+    median_pct_identity = median(pct_identity, na.rm = TRUE),
+    .groups = "drop"
   ) %>%
   print()
 
-ggplot(indel_stats, aes(x = indel_len_prop)) +
+# how much is ungapped
+ggplot(qc_table_1000, aes(x = coverage)) +
   geom_histogram(bins = 60) +
   facet_wrap(~Lineage) +
-  labs(title = "Indel length proportion of alignment", x = "indel_len_prop") +
+  labs(title = "Coverage - before filtering (1000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_1000, "qc_coverage_histogram.png"), width = 10, height = 8, dpi = 300)
+
+
+# how similar/dissimilar are the two sequences
+ggplot(qc_table_1000, aes(x = pct_identity)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Percent identity - before filtering (1000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_1000, "qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
+
+
+# how many are informative (ungapped, aligned) sites that can be used for divergence estimation 
+ggplot(qc_table_1000, aes(x = valid_sites)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Valid sites - before filtering (1000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_1000, "qc_valid_sites_histogram.png"), width = 10, height = 6, dpi = 300)
+
+
+## 2. QC after filtering --------------------------------------------
+
+# Where does the retention curve bend - inspect this plot and set VALID_SITES_MIN_1000 manually below
+retention_by_threshold_1000 <- tibble(threshold = seq(0, 1000, by = 25)) %>%
+  rowwise() %>%
+  mutate(n_retained = sum(qc_table_1000$valid_sites > threshold, na.rm = TRUE)) %>%
+  ungroup()
+
+ggplot(retention_by_threshold_1000, aes(x = threshold, y = n_retained)) +
+  geom_line() + geom_point() +
+  labs(x = "valid_sites threshold", y = "N alignments retained",
+       title = "Retention vs valid_sites threshold (1000bp)") +
   theme_bw()
 
-# merge with HEB, same pattern as the k80 analysis
-indel_merged <- indel_stats %>%
+# Set based on the retention curve above
+VALID_SITES_MIN_1000 <- 500
+
+qc_table_filtered_1000 <- qc_table_1000 %>%
+  filter(valid_sites > VALID_SITES_MIN_1000, pct_identity > 70) 
+
+nrow(qc_table_filtered_1000) #8758
+nrow(qc_table_filtered_1000) / nrow(qc_table_1000) #~45%
+
+qc_table_filtered_1000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), pct_retained = round(100*n/6528, 1))
+
+qc_table_filtered_1000 %>%
+  group_by(Lineage) %>%
+  summarise(
+    n = n(),
+    median_coverage = median(coverage, na.rm = TRUE),
+    median_gap_prop = median(gap_proportion, na.rm = TRUE),
+    median_valid_sites = median(valid_sites, na.rm = TRUE),
+    median_pct_identity = median(pct_identity, na.rm = TRUE)
+  )
+
+ggplot(qc_table_filtered_1000, aes(x = coverage)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Coverage - after filtering (1000bp)") +
+  theme_bw()
+
+ggplot(qc_table_filtered_1000, aes(x = pct_identity)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Percent identity - after filtering (1000bp)") +
+  theme_bw()
+
+#ggsave(file.path(qc_dir_1000, "filt_qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
+
+ggplot(qc_table_filtered_1000, aes(x = valid_sites)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Valid sites - after filtering (1000bp)") +
+  theme_bw()
+
+
+## 3. Nucleotide distance -----------------------------------------------
+
+compute_distances_for_lineage_1000 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_1000, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
+  
+  map_dfr(files, function(f) {
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
+    aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
+    
+    if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+      return(tibble(OG = og, Lineage = lineage, p_distance = NA_real_,
+                    jc69_distance = NA_real_, k80_distance = NA_real_))
+    }
+    
+    get_dist <- function(model) {
+      tryCatch(
+        dist.dna(aln, model = model, pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
+        error = function(e) NA_real_
+      )
+    }
+    
+    tibble(
+      OG = og, Lineage = lineage,
+      p_distance = get_dist("raw"),
+      jc69_distance = get_dist("JC69"),
+      k80_distance = get_dist("K80"),
+      tn93_distance = get_dist("TN93")
+    )
+  })
+}
+
+promoter_divergence_1000 <- map_dfr(lineages, compute_distances_for_lineage_1000)
+promoter_divergence_1000
+
+
+# Distance-value filter - 1000bp
+promoter_divergence_1000 <- promoter_divergence_1000 %>%
+  mutate(
+    passes_distance_qc = !is.na(tn93_distance) &
+      tn93_distance > TN93_MIN &
+      tn93_distance < TN93_MAX
+  )
+
+n_total_1000  <- nrow(promoter_divergence_1000)
+n_passed_1000 <- sum(promoter_divergence_1000$passes_distance_qc)
+message(glue("Distance QC (1000bp): {n_passed_1000}/{n_total_1000} pass ({round(100*n_passed_1000/n_total_1000,1)}%)"))
+
+
+# Combine alignment-quality QC and distance-value QC 
+divergence_filtered_1000 <- promoter_divergence_1000 %>%
+  filter(passes_distance_qc) %>%
+  semi_join(qc_table_filtered_1000, by = c("OG", "Lineage"))
+
+nrow(divergence_filtered_1000) #8719
+nrow(divergence_filtered_1000) / nrow(promoter_divergence_1000) # ~45%
+
+divergence_filtered_1000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), pct_retained = round(100*n/6528, 1))
+
+write_tsv(divergence_filtered_1000, file.path(out_dir_1000, "promoter_divergence_filtered.tsv"))
+
+
+## 4. Summary: filtered tn93_distance --------------------
+
+divergence_filtered_1000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), median_p = median(p_distance, na.rm = TRUE),
+            median_jc69 = median(jc69_distance, na.rm = TRUE),
+            median_k80 = median(k80_distance, na.rm = TRUE), 
+            median_t93 = median(tn93_distance, na.rm = TRUE), 
+            max_p = max(p_distance, na.rm = TRUE))
+
+ggplot(divergence_filtered_1000, aes(x = tn93_distance)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "t93-distance - filtered (1000bp)") +
+  theme_bw()
+
+#ggsave(file.path(out_dir_1000, "t93_distance_filtered.png"), width = 10, height = 4, dpi = 300)
+
+
+## 5. Merge with HEB results ---------------------------------------------
+
+merged_1000 <- divergence_filtered_1000 %>%
   inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
   mutate(
     abs_lfc = abs(log2FoldChange),
@@ -714,27 +997,34 @@ indel_merged <- indel_stats %>%
       factor(levels = c("Unbiased", "Biased"))
   )
 
-indel_cor <- indel_merged %>%
-  filter(!is.na(indel_len_prop), !is.na(abs_lfc)) %>%
+message(glue("Merged dataset (1000bp): {nrow(merged_1000)} rows"))
+
+
+## 6. Correlation tests ------------------------------------------------------
+
+cor_by_group_1000 <- merged_1000 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc)) %>%
   group_by(Lineage, Population, Tissue) %>%
   summarise(
-    rho = suppressWarnings(cor.test(abs_lfc, indel_len_prop, method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(abs_lfc, indel_len_prop, method = "spearman"))$p.value,
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
     n   = n(),
     .groups = "drop"
   ) %>%
   mutate(p_adj = p.adjust(p, method = "BH"))
 
-print(indel_cor)
+print(cor_by_group_1000)
+write_tsv(cor_by_group_1000, file.path(out_dir_1000, "correlation_by_population_tissue.tsv"))
 
-indel_wilcox <- indel_merged %>%
-  filter(!is.na(indel_len_prop)) %>%
+
+wilcox_by_group_1000 <- merged_1000 %>%
+  filter(!is.na(tn93_distance)) %>%
   group_by(Lineage, Population, Tissue) %>%
   mutate(heb_cat_clean = droplevels(heb_category)) %>%
   summarise(
     n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
     wilcox_p = if (n_categories >= 2) {
-      tryCatch(wilcox.test(indel_len_prop ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+      tryCatch(wilcox.test(tn93_distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
     } else {
       NA_real_
     },
@@ -744,117 +1034,473 @@ indel_wilcox <- indel_merged %>%
   ) %>%
   mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH"))
 
-print(indel_wilcox)
+print(wilcox_by_group_1000)
+#write_tsv(wilcox_by_group_1000, file.path(out_dir_1000, "wilcoxon_by_population_tissue.tsv"))
 
 
+## 7. Plots --------------------------------------------------------------------
 
-# TO DO: Motif-based promoter divergence analysis --------------------------------
+# Scatter plot: all genes
+og_groups_1000 <- merged_1000 %>% distinct(Population, Tissue) %>% arrange(Population, Tissue)
 
-# Parses FIMO output for A and B haplotype promoters, computes motif
-# turnover (Jaccard) per OG, and tests correlation with HEB - same pattern as the k80/indel analyses.
-# Assumes heb_raw already exists (from promoter_divergence_HEB.R) and
-# run_fimo_promoters.sh has already been run.
+divergence_lfc_plots_1000 <- pmap(og_groups_1000, function(Population, Tissue) {
+  df_sub <- merged_1000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_1000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  plot_divergence_vs_lfc(df_sub, stats_row, panel_title = glue("{Population} ({Tissue})"))
+})
+names(divergence_lfc_plots_1000) <- glue("{og_groups_1000$Population}_{og_groups_1000$Tissue}")
 
-library(tidyverse)
-library(glue)
+fig_1000 <- wrap_plots(divergence_lfc_plots_1000, ncol = 2) + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+fig_1000
 
-prom_len <- 2000
-promdir  <- glue("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_{prom_len}bp")
-fimo_dir <- file.path(promdir, "fimo")
-sco_dir  <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence"
-out_dir  <- file.path(promdir, "outputs")
-lineages <- c("AXG", "AXP", "AXI")
-
-dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+ggsave(file.path(out_dir_1000, "promoter_divergence_vs_LFC_Filtered_all_panels.png"), fig_1000, width = 12, height = 14, dpi = 300)
 
 
-# --- gene_id <-> OG lookup, reusing the SCO tables you already built for pairing ---
-sco_files <- c(AXG = "AXG_SCO_promoter.tsv", AXP = "AXP_SCO_promoter.tsv", AXI = "AXI_WB_SCO_promoter.tsv")
+# Bar plot: promoter divergence vs HEB category 
 
-load_sco_map <- function(lineage) {
-  read_tsv(file.path(sco_dir, sco_files[[lineage]]), show_col_types = FALSE) %>%
-    rename(OG = 1, geneA = 2, geneB = 3) %>%
-    mutate(Lineage = lineage) %>%
-    select(Lineage, OG, geneA, geneB)
+plot_data_1000 <- merged_1000 %>%
+  filter(!is.na(tn93_distance)) %>%
+  mutate(heb_category = droplevels(heb_category))
+
+summary_all_1000 <- plot_data_1000 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
+  )
+
+wilcox_labels_1000 <- wilcox_by_group_1000 %>%
+  mutate(p_label = glue("P = {map_chr(wilcox_p_adj, format_pval_full)}"))
+
+plot_mean_bar_by_tissue_1000 <- function(tissue_name) {
+  df_sub <- summary_all_1000 %>% filter(Tissue == tissue_name)
+  p_labs <- wilcox_labels_1000 %>% filter(Tissue == tissue_name)
+  
+  y_max <- max(df_sub$mean_val + df_sub$se_val, na.rm = TRUE)
+  y_upper <- y_max * 1.35
+  
+  ggplot(df_sub, aes(x = Population, y = mean_val, fill = heb_category)) +
+    geom_col(position = position_dodge(width = 0.7), width = 0.6, color = "black", linewidth = 0.4) +
+    geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                  position = position_dodge(width = 0.7), width = 0.15, linewidth = 0.5) +
+    geom_point(aes(y = median_val, group = heb_category), position = position_dodge(width = 0.7),
+               shape = 23, size = 2, fill = "white", color = "black", stroke = 0.5) +
+    geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+              position = position_dodge(width = 0.7), vjust = -0.6, size = 2.2) +
+    geom_text(data = p_labs, aes(x = Population, y = y_max * 1.2, label = p_label),
+              inherit.aes = FALSE, size = 2.4, fontface = "italic") +
+    scale_fill_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
+    scale_y_continuous(breaks = seq(0, y_upper, by = 0.01), limits = c(0, y_upper), expand = expansion(mult = c(0, 0.02))) +
+    labs(x = NULL, y = "promoter TN93 distance",
+         title = glue("Promoter divergence vs HEB category - {tissue_name} (Filtered, 1000bp promoter)")) +
+    theme_bw(base_size = 9) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+          plot.title = element_text(hjust = 0.5, size = 10),
+          axis.text = element_text(color = "black", size = 8),
+          axis.title = element_text(size = 9),
+          legend.position = "bottom",
+          legend.text = element_text(size = 8),
+          legend.title = element_text(size = 8))
 }
 
-sco_map <- map_dfr(lineages, load_sco_map)
+mean_bar_legs_1000  <- plot_mean_bar_by_tissue_1000("legs")
+mean_bar_ovary_1000 <- plot_mean_bar_by_tissue_1000("ovary")
 
-gene_to_og <- bind_rows(
-  sco_map %>% transmute(Lineage, OG, hap = "A", gene_id = geneA),
-  sco_map %>% transmute(Lineage, OG, hap = "B", gene_id = geneB)
-)
+ggsave(file.path(out_dir_1000, "promoter_divergence_bar_mean_legs_Filtered.png"), mean_bar_legs_1000, width = 9, height = 6, dpi = 300)
+ggsave(file.path(out_dir_1000, "promoter_divergence_bar_mean_ovary_Filtered.png"), mean_bar_ovary_1000, width = 9, height = 6, dpi = 300)
 
+# Bar plot: all 4 bars per population (Legs-Unbiased, Legs-Biased, Ovary-Unbiased, Ovary-Biased)
 
-# --- read FIMO hits for every lineage x haplotype ---
-read_fimo <- function(lineage, hap) {
-  path <- file.path(fimo_dir, glue("{lineage}_{hap}"), "fimo.tsv")
-  if (!file.exists(path)) {
-    message(glue("MISSING: {path}"))
-    return(NULL)
-  }
-  read_tsv(path, comment = "#", show_col_types = FALSE) %>%
-    filter(!is.na(motif_id)) %>%  # drop trailing blank rows some FIMO versions append
-    transmute(Lineage = lineage, hap = hap, gene_id = sequence_name,
-              motif_id, score, `p-value`, `q-value`)
-}
-
-fimo_hits <- expand_grid(lineage = lineages, hap = c("A", "B")) %>%
-  pmap_dfr(~ read_fimo(..1, ..2))
-
-write_tsv(fimo_hits, file.path(out_dir, "fimo_hits_raw.tsv"))
-
-fimo_hits_og <- fimo_hits %>%
-  inner_join(gene_to_og, by = c("Lineage", "hap", "gene_id"))
-
-
-# --- per-OG motif content, one set per haplotype copy ---
-motif_sets <- fimo_hits_og %>%
-  distinct(Lineage, OG, hap, motif_id) %>%
-  group_by(Lineage, OG, hap) %>%
-  summarise(motifs = list(unique(motif_id)), .groups = "drop")
-
-# --- Jaccard turnover per OG ---
-motif_divergence <- motif_sets %>%
-  pivot_wider(names_from = hap, values_from = motifs) %>%
-  filter(!map_lgl(A, is.null), !map_lgl(B, is.null)) %>%
-  mutate(
-    n_A = map_int(A, length),
-    n_B = map_int(B, length),
-    n_shared = map2_int(A, B, ~ length(intersect(.x, .y))),
-    n_union  = map2_int(A, B, ~ length(union(.x, .y))),
-    jaccard = if_else(n_union > 0, n_shared / n_union, NA_real_),
-    motif_turnover = 1 - jaccard
+summary_all_1000_combined <- plot_data_1000 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
   ) %>%
-  select(Lineage, OG, n_A, n_B, n_shared, n_union, jaccard, motif_turnover)
+  mutate(group_label = interaction(Tissue, heb_category, sep = " - "),
+         group_label = factor(group_label,
+                              levels = c("legs - Unbiased", "legs - Biased",
+                                         "ovary - Unbiased", "ovary - Biased")))
 
-write_tsv(motif_divergence, file.path(out_dir, "motif_divergence.tsv"))
+dodge_pos_1000 <- position_dodge(width = 0.8)
 
-motif_divergence %>%
+pop_levels_1000 <- levels(factor(summary_all_1000_combined$Population))
+
+wilcox_labels_1000_combined <- wilcox_by_group_1000 %>%
+  mutate(
+    p_label = glue("P={map_chr(wilcox_p_adj, format_pval_full)}"),
+    x_pos = as.numeric(factor(Population, levels = pop_levels_1000)) +
+      if_else(Tissue == "legs", -0.2, 0.2)
+  )
+
+label_y_1000_combined <- summary_all_1000_combined %>%
+  group_by(Population, Tissue) %>%
+  summarise(y_pos = max(mean_val + se_val, na.rm = TRUE) * 1.12, .groups = "drop")
+
+wilcox_labels_1000_combined <- wilcox_labels_1000_combined %>%
+  left_join(label_y_1000_combined, by = c("Population", "Tissue"))
+
+y_max_1000_combined <- max(summary_all_1000_combined$mean_val + summary_all_1000_combined$se_val, na.rm = TRUE)
+y_upper_1000_combined <- y_max_1000_combined * 1.35
+
+bar_1000_combined <- ggplot(summary_all_1000_combined, aes(x = Population, y = mean_val, fill = group_label, group = group_label)) +
+  geom_col(position = dodge_pos_1000, width = 0.7, color = "black", linewidth = 0.4) +
+  geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                position = dodge_pos_1000, width = 0.15, linewidth = 0.5) +
+  geom_point(aes(y = median_val), position = dodge_pos_1000,
+             shape = 23, size = 1.8, fill = "white", color = "black", stroke = 0.5) +
+  geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+            position = dodge_pos_1000, vjust = -0.6, size = 2) +
+  geom_text(data = wilcox_labels_1000_combined, aes(x = x_pos, y = y_pos, label = p_label),
+            inherit.aes = FALSE, size = 2.2, fontface = "italic") +
+  scale_fill_manual(values = c(
+    "legs - Unbiased"  = "grey85",
+    "legs - Biased"    = "#4472C4",
+    "ovary - Unbiased" = "grey60",
+    "ovary - Biased"   = "#B0413E"
+  ), name = "Tissue - Category") +
+  scale_y_continuous(limits = c(0, y_upper_1000_combined),
+                     breaks = seq(0, y_upper_1000_combined, by = 0.01),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = NULL, y = "promoter TN93 distance",
+       title = "Promoter divergence vs HEB category, all groups (Filtered, 1000bp promoter)") +
+  theme_bw(base_size = 10) +
+  theme(panel.grid = element_blank(),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+        plot.title = element_text(hjust = 0.5, size = 10),
+        axis.text = element_text(color = "black", size = 9),
+        axis.title = element_text(size = 10),
+        legend.position = "right",
+        legend.text = element_text(size = 8),
+        legend.title = element_text(size = 8))
+
+bar_1000_combined
+
+ggsave(file.path(out_dir_1000, "promoter_divergence_bar_combined_Filtered.png"), bar_1000_combined, width = 12, height = 7, dpi = 300)
+
+
+# Plot: promoter divergence vs |HEB|, HEB genes only, with n (1000bp)
+# x = abs_lfc, y = tn93_distance
+# restricted to Biased (significant HEB) genes only
+# each panel annotated with rho, P(BH), and n
+
+plot_hebonly_1000 <- function(df, stats_row, panel_title = NULL) {
+  df <- df %>% filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased")
+  
+  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}\nn = {stats_row$n}")
+  
+  ggplot(df, aes(x = abs_lfc, y = tn93_distance)) +
+    geom_point(color = "#4472C4", size = 1, alpha = 0.5) +
+    geom_smooth(method = "lm", color = "#B0413E", se = TRUE, linewidth = 0.7) +
+    scale_y_continuous(expand = expansion(mult = c(0.03, 0.12))) +
+    scale_x_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+    labs(x = "|log2 fold change| (A vs B)", y = "promoter TN93 distance", title = panel_title) +
+    annotate("text", x = Inf, y = Inf, label = label_text, hjust = 1.05, vjust = 1.1,
+             size = 3.4, fontface = "italic", lineheight = 0.9) +
+    theme_bw(base_size = 13) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+          plot.title = element_text(hjust = 0.5, size = 13),
+          plot.margin = margin(t = 10, r = 15, b = 10, l = 10),
+          axis.text = element_text(color = "black"))
+}
+
+cor_by_group_hebonly_1000 <- merged_1000 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased") %>%
+  group_by(Lineage, Population, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+
+print(cor_by_group_hebonly_1000)
+#write_tsv(cor_by_group_hebonly_1000, file.path(out_dir_1000, "correlation_HEBonly_by_population_tissue.tsv"))
+
+hebonly_plots_1000 <- pmap(og_groups_1000, function(Population, Tissue) {
+  df_sub <- merged_1000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_hebonly_1000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  plot_hebonly_1000(df_sub, stats_row, panel_title = glue("{Population} ({Tissue})"))
+})
+
+names(hebonly_plots_1000) <- glue("{og_groups_1000$Population}_{og_groups_1000$Tissue}")
+
+fig_hebonly_1000 <- wrap_plots(hebonly_plots_1000, ncol = 2)
+ggsave(file.path(out_dir_1000, "promoter_divergence_vs_HEBonly_Filtered_all_panels.png"), fig_hebonly_1000, width = 12, height = 14, dpi = 300)
+
+
+
+
+# 2000 bp PROMOTER DIVERGENCE -------------------------------------------------
+
+aligned_root_2000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_2000bp/gblocks/"
+qc_dir_2000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_2000bp/qc"
+out_dir_2000 <- "/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_2000bp/3_outputs_gblocks/"
+
+dir.create(out_dir_2000, showWarnings = FALSE, recursive = TRUE)
+
+
+## 1. QC alignments before filtering ---------------------------------------
+
+compute_qc_for_lineage_2000 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_2000, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
+  message(glue("{lineage}: {length(files)} aligned pairs found"))
+  
+  # loops through each alignment
+  map_dfr(seq_along(files), function(i) {
+    f <- files[i]
+    if (i %% 500 == 0) message(glue("  {i}/{length(files)}"))
+    # extract OG ID
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
+    # read alignment with read.dna
+    aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
+    # if reading fails (NULL) or <2 sequences in alignment, then a return NA
+    if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+      return(tibble(OG = og, Lineage = lineage, aln_length = NA_integer_,
+                    valid_sites = NA_integer_, coverage = NA_real_,
+                    gap_proportion = NA_real_, pct_identity = NA_real_))
+    }
+    
+    # convert alignment to character matrix and stores the two sequences separately
+    # matrix: rows are position and columns are nucleotide
+    m <- as.character(as.matrix(aln))
+    seqA <- m[1, ]
+    seqB <- m[2, ]
+    
+    # total alignment length
+    aln_length <- length(seqA)
+    # identify gaps
+    is_gap <- seqA == "-" | seqB == "-"
+    # count aligned sites without gaps
+    valid_sites <- sum(!is_gap)
+    # calculate proportion of gaps in the alignments
+    gap_proportion <- mean(is_gap)
+    
+    # count ungapped sites in each sequences
+    len_A_ungapped <- sum(seqA != "-")
+    len_B_ungapped <- sum(seqB != "-")
+    # use the longer sequence as reference
+    longer_len <- max(len_A_ungapped, len_B_ungapped)
+    # calculate coverage: n aligned bases / length of the longer sequence
+    coverage <- if (longer_len > 0) valid_sites / longer_len else NA_real_
+    
+    # use only non-gap columns to calculate pct identity
+    # note: this is the standard pairwise identity after excluding gaps
+    pct_identity <- if (valid_sites > 0) {
+      100 * sum(seqA[!is_gap] == seqB[!is_gap]) / valid_sites
+    } else {
+      NA_real_
+    }
+    
+    # return QC table with these stats
+    tibble(
+      OG = og, Lineage = lineage,
+      aln_length = aln_length,
+      valid_sites = valid_sites,
+      coverage = coverage,
+      gap_proportion = gap_proportion,
+      pct_identity = pct_identity
+    )
+  })
+}
+
+qc_table_2000 <- map_dfr(lineages, compute_qc_for_lineage_2000)
+qc_table_2000
+#write_tsv(qc_table_2000, file.path(out_dir_2000, "promoter2000bp_alignment_qc.tsv"))
+
+qc_table_2000 %>%
   group_by(Lineage) %>%
-  summarise(n = n(), median_jaccard = median(jaccard, na.rm = TRUE),
-            median_turnover = median(motif_turnover, na.rm = TRUE)) %>%
+  summarise(
+    n = n(),
+    median_coverage = median(coverage, na.rm = TRUE),
+    median_gap_prop = median(gap_proportion, na.rm = TRUE),
+    median_valid_sites = median(valid_sites, na.rm = TRUE),
+    median_pct_identity = median(pct_identity, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
   print()
 
-
-# --- optional finer metric: score divergence for motifs shared by both copies ---
-shared_motif_scores <- fimo_hits_og %>%
-  group_by(Lineage, OG, hap, motif_id) %>%
-  summarise(best_score = max(score), .groups = "drop") %>%
-  pivot_wider(names_from = hap, values_from = best_score, names_prefix = "score_") %>%
-  filter(!is.na(score_A), !is.na(score_B)) %>%
-  mutate(score_delta = abs(score_A - score_B))
-
-motif_score_divergence <- shared_motif_scores %>%
-  group_by(Lineage, OG) %>%
-  summarise(mean_score_delta = mean(score_delta), n_shared_motifs = n(), .groups = "drop")
-
-write_tsv(motif_score_divergence, file.path(out_dir, "motif_score_divergence.tsv"))
+# how much is ungapped
+ggplot(qc_table_2000, aes(x = coverage)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Coverage - before filtering (2000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_2000, "qc_coverage_histogram.png"), width = 10, height = 8, dpi = 300)
 
 
-# --- merge with HEB and test, same pattern as k80/indel analyses ---
-merged_motif <- motif_divergence %>%
-  left_join(motif_score_divergence, by = c("Lineage", "OG")) %>%
+# how similar/dissimilar are the two sequences
+ggplot(qc_table_2000, aes(x = pct_identity)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Percent identity - before filtering (2000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_2000, "qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
+
+
+# how many are informative (ungapped, aligned) sites that can be used for divergence estimation 
+ggplot(qc_table_2000, aes(x = valid_sites)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Valid sites - before filtering (2000bp)") +
+  theme_bw()
+#ggsave(file.path(qc_dir_2000, "qc_valid_sites_histogram.png"), width = 10, height = 6, dpi = 300)
+
+
+## 2. QC after filtering --------------------------------------------
+
+# Where does the retention curve bend - inspect this plot and set VALID_SITES_MIN_2000 manually below
+retention_by_threshold_2000 <- tibble(threshold = seq(0, 2000, by = 25)) %>%
+  rowwise() %>%
+  mutate(n_retained = sum(qc_table_2000$valid_sites > threshold, na.rm = TRUE)) %>%
+  ungroup()
+
+ggplot(retention_by_threshold_2000, aes(x = threshold, y = n_retained)) +
+  geom_line() + geom_point() +
+  labs(x = "valid_sites threshold", y = "N alignments retained",
+       title = "Retention vs valid_sites threshold (2000bp)") +
+  theme_bw()
+
+# Set based on the retention curve above
+VALID_SITES_MIN_2000 <- 700
+
+qc_table_filtered_2000 <- qc_table_2000 %>%
+  filter(valid_sites > VALID_SITES_MIN_2000, pct_identity > 70)
+
+nrow(qc_table_filtered_2000) #9625
+nrow(qc_table_filtered_2000) / nrow(qc_table_2000) #~50%
+
+qc_table_filtered_2000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), pct_retained = round(100*n/6528, 1))
+
+qc_table_filtered_2000 %>%
+  group_by(Lineage) %>%
+  summarise(
+    n = n(),
+    median_coverage = median(coverage, na.rm = TRUE),
+    median_gap_prop = median(gap_proportion, na.rm = TRUE),
+    median_valid_sites = median(valid_sites, na.rm = TRUE),
+    median_pct_identity = median(pct_identity, na.rm = TRUE)
+  )
+
+ggplot(qc_table_filtered_2000, aes(x = coverage)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Coverage - after filtering (2000bp)") +
+  theme_bw()
+
+ggplot(qc_table_filtered_2000, aes(x = pct_identity)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Percent identity - after filtering (2000bp)") +
+  theme_bw()
+
+#ggsave(file.path(qc_dir_2000, "filt_qc_pct_identity_histogram.png"), width = 10, height = 6, dpi = 300)
+
+ggplot(qc_table_filtered_2000, aes(x = valid_sites)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "Valid sites - after filtering (2000bp)") +
+  theme_bw()
+
+
+## 3. Nucleotide distance -----------------------------------------------
+
+compute_distances_for_lineage_2000 <- function(lineage) {
+  aligned_dir <- file.path(aligned_root_2000, lineage)
+  files <- list.files(aligned_dir, pattern = "_promoter_gb\\.fas$", full.names = TRUE)
+  
+  map_dfr(files, function(f) {
+    og <- str_remove(basename(f), "_promoter_gb\\.fas$")
+    aln <- tryCatch(read.dna(f, format = "fasta"), error = function(e) NULL)
+    
+    if (is.null(aln) || nrow(as.matrix(aln)) != 2) {
+      return(tibble(OG = og, Lineage = lineage, p_distance = NA_real_,
+                    jc69_distance = NA_real_, k80_distance = NA_real_))
+    }
+    
+    get_dist <- function(model) {
+      tryCatch(
+        dist.dna(aln, model = model, pairwise.deletion = TRUE, as.matrix = TRUE)[1, 2],
+        error = function(e) NA_real_
+      )
+    }
+    
+    tibble(
+      OG = og, Lineage = lineage,
+      p_distance = get_dist("raw"),
+      jc69_distance = get_dist("JC69"),
+      k80_distance = get_dist("K80"),
+      tn93_distance = get_dist("TN93")
+    )
+  })
+}
+
+promoter_divergence_2000 <- map_dfr(lineages, compute_distances_for_lineage_2000)
+promoter_divergence_2000
+
+
+# Distance-value filter - 2000bp
+promoter_divergence_2000 <- promoter_divergence_2000 %>%
+  mutate(
+    passes_distance_qc = !is.na(tn93_distance) &
+      tn93_distance > TN93_MIN &
+      tn93_distance < TN93_MAX
+  )
+
+n_total_2000  <- nrow(promoter_divergence_2000)
+n_passed_2000 <- sum(promoter_divergence_2000$passes_distance_qc)
+message(glue("Distance QC (2000bp): {n_passed_2000}/{n_total_2000} pass ({round(100*n_passed_2000/n_total_2000,1)}%)"))
+
+
+# Combine alignment-quality QC and distance-value QC 
+divergence_filtered_2000 <- promoter_divergence_2000 %>%
+  filter(passes_distance_qc) %>%
+  semi_join(qc_table_filtered_2000, by = c("OG", "Lineage"))
+
+nrow(divergence_filtered_2000) #9597
+nrow(divergence_filtered_2000) / nrow(promoter_divergence_2000) #~50%
+
+divergence_filtered_2000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), pct_retained = round(100*n/6528, 1))
+
+write_tsv(divergence_filtered_2000, file.path(out_dir_2000, "promoter_divergence_filtered.tsv"))
+
+
+## 4. Summary: filtered tn93_distance --------------------
+
+divergence_filtered_2000 %>%
+  group_by(Lineage) %>%
+  summarise(n = n(), median_p = median(p_distance, na.rm = TRUE),
+            median_jc69 = median(jc69_distance, na.rm = TRUE),
+            median_k80 = median(k80_distance, na.rm = TRUE), 
+            median_t93 = median(tn93_distance, na.rm = TRUE), 
+            max_p = max(p_distance, na.rm = TRUE))
+
+ggplot(divergence_filtered_2000, aes(x = tn93_distance)) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~Lineage) +
+  labs(title = "t93-distance - filtered (2000bp)") +
+  theme_bw()
+
+#ggsave(file.path(out_dir_2000, "t93_distance_filtered.png"), width = 10, height = 4, dpi = 300)
+
+
+## 5. Merge with HEB results ---------------------------------------------
+
+merged_2000 <- divergence_filtered_2000 %>%
   inner_join(heb_raw, by = c("OG", "Lineage"), relationship = "many-to-many") %>%
   mutate(
     abs_lfc = abs(log2FoldChange),
@@ -863,27 +1509,34 @@ merged_motif <- motif_divergence %>%
       factor(levels = c("Unbiased", "Biased"))
   )
 
-motif_cor <- merged_motif %>%
-  filter(!is.na(motif_turnover), !is.na(abs_lfc)) %>%
+message(glue("Merged dataset (2000bp): {nrow(merged_2000)} rows"))
+
+
+## 6. Correlation tests ------------------------------------------------------
+
+cor_by_group_2000 <- merged_2000 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc)) %>%
   group_by(Lineage, Population, Tissue) %>%
   summarise(
-    rho = suppressWarnings(cor.test(abs_lfc, motif_turnover, method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(abs_lfc, motif_turnover, method = "spearman"))$p.value,
-    n   = n(), .groups = "drop"
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
   ) %>%
   mutate(p_adj = p.adjust(p, method = "BH"))
 
-print(motif_cor)
-write_tsv(motif_cor, file.path(out_dir, "correlation_motif_turnover.tsv"))
+print(cor_by_group_2000)
+write_tsv(cor_by_group_2000, file.path(out_dir_2000, "correlation_by_population_tissue.tsv"))
 
-motif_wilcox <- merged_motif %>%
-  filter(!is.na(motif_turnover)) %>%
+
+wilcox_by_group_2000 <- merged_2000 %>%
+  filter(!is.na(tn93_distance)) %>%
   group_by(Lineage, Population, Tissue) %>%
   mutate(heb_cat_clean = droplevels(heb_category)) %>%
   summarise(
     n_categories = length(table(heb_cat_clean)[table(heb_cat_clean) > 0]),
     wilcox_p = if (n_categories >= 2) {
-      tryCatch(wilcox.test(motif_turnover ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
+      tryCatch(wilcox.test(tn93_distance ~ heb_cat_clean)$p.value, error = function(e) NA_real_)
     } else {
       NA_real_
     },
@@ -893,20 +1546,216 @@ motif_wilcox <- merged_motif %>%
   ) %>%
   mutate(wilcox_p_adj = p.adjust(wilcox_p, method = "BH"))
 
-print(motif_wilcox)
-write_tsv(motif_wilcox, file.path(out_dir, "wilcoxon_motif_turnover.tsv"))
+print(wilcox_by_group_2000)
+#write_tsv(wilcox_by_group_2000, file.path(out_dir_2000, "wilcoxon_by_population_tissue.tsv"))
 
-ggplot(merged_motif %>% filter(!is.na(motif_turnover)),
-       aes(x = heb_category, y = motif_turnover, color = heb_category)) +
-  geom_jitter(width = 0.15, alpha = 0.5, size = 1) +
-  stat_summary(fun = median, geom = "crossbar", width = 0.4, fatten = 0, color = "black") +
-  facet_grid(Population ~ Tissue) +
-  scale_color_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4")) +
-  labs(x = NULL, y = "motif turnover (1 - Jaccard)") +
-  theme_bw(base_size = 12) +
-  theme(legend.position = "none", panel.grid = element_blank())
 
-ggsave(file.path(out_dir, "motif_turnover_by_heb_category.png"), width = 10, height = 8, dpi = 300)
+## 7. Plots --------------------------------------------------------------------
+
+# Scatter plot: all genes
+og_groups_2000 <- merged_2000 %>% distinct(Population, Tissue) %>% arrange(Population, Tissue)
+
+divergence_lfc_plots_2000 <- pmap(og_groups_2000, function(Population, Tissue) {
+  df_sub <- merged_2000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_2000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  plot_divergence_vs_lfc(df_sub, stats_row, panel_title = glue("{Population} ({Tissue})"))
+})
+names(divergence_lfc_plots_2000) <- glue("{og_groups_2000$Population}_{og_groups_2000$Tissue}")
+
+fig_2000 <- wrap_plots(divergence_lfc_plots_2000, ncol = 2) + plot_layout(guides = "collect") & theme(legend.position = "bottom")
+ggsave(file.path(out_dir_2000, "promoter_divergence_vs_LFC_Filtered_all_panels.png"), fig_2000, width = 12, height = 14, dpi = 300)
+
+
+# Bar plot: promoter divergence vs HEB category 
+
+plot_data_2000 <- merged_2000 %>%
+  filter(!is.na(tn93_distance)) %>%
+  mutate(heb_category = droplevels(heb_category))
+
+summary_all_2000 <- plot_data_2000 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
+  )
+
+wilcox_labels_2000 <- wilcox_by_group_2000 %>%
+  mutate(p_label = glue("P = {map_chr(wilcox_p_adj, format_pval_full)}"))
+
+plot_mean_bar_by_tissue_2000 <- function(tissue_name) {
+  df_sub <- summary_all_2000 %>% filter(Tissue == tissue_name)
+  p_labs <- wilcox_labels_2000 %>% filter(Tissue == tissue_name)
+  
+  y_max <- max(df_sub$mean_val + df_sub$se_val, na.rm = TRUE)
+  y_upper <- y_max * 1.35
+  
+  ggplot(df_sub, aes(x = Population, y = mean_val, fill = heb_category)) +
+    geom_col(position = position_dodge(width = 0.7), width = 0.6, color = "black", linewidth = 0.4) +
+    geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                  position = position_dodge(width = 0.7), width = 0.15, linewidth = 0.5) +
+    geom_point(aes(y = median_val, group = heb_category), position = position_dodge(width = 0.7),
+               shape = 23, size = 2, fill = "white", color = "black", stroke = 0.5) +
+    geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+              position = position_dodge(width = 0.7), vjust = -0.6, size = 2.2) +
+    geom_text(data = p_labs, aes(x = Population, y = y_max * 1.2, label = p_label),
+              inherit.aes = FALSE, size = 2.4, fontface = "italic") +
+    scale_fill_manual(values = c("Unbiased" = "grey80", "Biased" = "#4472C4"), name = "Gene category") +
+    scale_y_continuous(breaks = seq(0, y_upper, by = 0.01), limits = c(0, y_upper), expand = expansion(mult = c(0, 0.02))) +
+    labs(x = NULL, y = "promoter TN93 distance",
+         title = glue("Promoter divergence vs HEB category - {tissue_name} (Filtered, 2000bp promoter)")) +
+    theme_bw(base_size = 9) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+          plot.title = element_text(hjust = 0.5, size = 10),
+          axis.text = element_text(color = "black", size = 8),
+          axis.title = element_text(size = 9),
+          legend.position = "bottom",
+          legend.text = element_text(size = 8),
+          legend.title = element_text(size = 8))
+}
+
+mean_bar_legs_2000  <- plot_mean_bar_by_tissue_2000("legs")
+mean_bar_ovary_2000 <- plot_mean_bar_by_tissue_2000("ovary")
+
+ggsave(file.path(out_dir_2000, "promoter_divergence_bar_mean_legs_Filtered.png"), mean_bar_legs_2000, width = 9, height = 6, dpi = 300)
+ggsave(file.path(out_dir_2000, "promoter_divergence_bar_mean_ovary_Filtered.png"), mean_bar_ovary_2000, width = 9, height = 6, dpi = 300)
+
+
+# Bar plot: all 4 bars per population (Legs-Unbiased, Legs-Biased, Ovary-Unbiased, Ovary-Biased)
+summary_all_2000_combined <- plot_data_2000 %>%
+  group_by(Population, Tissue, heb_category) %>%
+  summarise(
+    mean_val = mean(tn93_distance),
+    median_val = median(tn93_distance),
+    se_val = sd(tn93_distance) / sqrt(n()),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(group_label = interaction(Tissue, heb_category, sep = " - "),
+         group_label = factor(group_label,
+                              levels = c("legs - Unbiased", "legs - Biased",
+                                         "ovary - Unbiased", "ovary - Biased")))
+
+dodge_pos_2000 <- position_dodge(width = 0.8)
+
+pop_levels_2000 <- levels(factor(summary_all_2000_combined$Population))
+
+wilcox_labels_2000_combined <- wilcox_by_group_2000 %>%
+  mutate(
+    p_label = glue("P={map_chr(wilcox_p_adj, format_pval_full)}"),
+    x_pos = as.numeric(factor(Population, levels = pop_levels_2000)) +
+      if_else(Tissue == "legs", -0.2, 0.2)
+  )
+
+label_y_2000_combined <- summary_all_2000_combined %>%
+  group_by(Population, Tissue) %>%
+  summarise(y_pos = max(mean_val + se_val, na.rm = TRUE) * 1.12, .groups = "drop")
+
+wilcox_labels_2000_combined <- wilcox_labels_2000_combined %>%
+  left_join(label_y_2000_combined, by = c("Population", "Tissue"))
+
+y_max_2000_combined <- max(summary_all_2000_combined$mean_val + summary_all_2000_combined$se_val, na.rm = TRUE)
+y_upper_2000_combined <- y_max_2000_combined * 1.35
+
+bar_2000_combined <- ggplot(summary_all_2000_combined, aes(x = Population, y = mean_val, fill = group_label, group = group_label)) +
+  geom_col(position = dodge_pos_2000, width = 0.7, color = "black", linewidth = 0.4) +
+  geom_errorbar(aes(ymin = mean_val - se_val, ymax = mean_val + se_val),
+                position = dodge_pos_2000, width = 0.15, linewidth = 0.5) +
+  geom_point(aes(y = median_val), position = dodge_pos_2000,
+             shape = 23, size = 1.8, fill = "white", color = "black", stroke = 0.5) +
+  geom_text(aes(y = mean_val + se_val, label = paste0("n=", n)),
+            position = dodge_pos_2000, vjust = -0.6, size = 2) +
+  geom_text(data = wilcox_labels_2000_combined, aes(x = x_pos, y = y_pos, label = p_label),
+            inherit.aes = FALSE, size = 2.2, fontface = "italic") +
+  scale_fill_manual(values = c(
+    "legs - Unbiased"  = "grey85",
+    "legs - Biased"    = "#4472C4",
+    "ovary - Unbiased" = "grey60",
+    "ovary - Biased"   = "#B0413E"
+  ), name = "Tissue - Category") +
+  scale_y_continuous(limits = c(0, y_upper_2000_combined),
+                     breaks = seq(0, y_upper_2000_combined, by = 0.01),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = NULL, y = "promoter TN93 distance",
+       title = "Promoter divergence vs HEB category, all groups (Filtered, 2000bp promoter)") +
+  theme_bw(base_size = 10) +
+  theme(panel.grid = element_blank(),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.6),
+        plot.title = element_text(hjust = 0.5, size = 10),
+        axis.text = element_text(color = "black", size = 9),
+        axis.title = element_text(size = 10),
+        legend.position = "right",
+        legend.text = element_text(size = 8),
+        legend.title = element_text(size = 8))
+
+bar_2000_combined
+
+ggsave(file.path(out_dir_2000, "promoter_divergence_bar_combined_Filtered.png"), bar_2000_combined, width = 12, height = 7, dpi = 300)
+
+
+# Plot: promoter divergence vs |HEB|, HEB genes only, with n (2000bp)
+# x = abs_lfc, y = tn93_distance
+# restricted to Biased (significant HEB) genes only
+# each panel annotated with rho, P(BH), and n
+
+plot_hebonly_2000 <- function(df, stats_row, panel_title = NULL) {
+  df <- df %>% filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased")
+  
+  label_text <- glue("\u03C1 = {round(stats_row$rho, 3)}\nP(BH) = {format_pval_full(stats_row$p_adj)}\nn = {stats_row$n}")
+  
+  ggplot(df, aes(x = abs_lfc, y = tn93_distance)) +
+    geom_point(color = "#4472C4", size = 1, alpha = 0.5) +
+    geom_smooth(method = "lm", color = "#B0413E", se = TRUE, linewidth = 0.7) +
+    scale_y_continuous(expand = expansion(mult = c(0.03, 0.12))) +
+    scale_x_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+    labs(x = "|log2 fold change| (A vs B)", y = "promoter TN93 distance", title = panel_title) +
+    annotate("text", x = Inf, y = Inf, label = label_text, hjust = 1.05, vjust = 1.1,
+             size = 3.4, fontface = "italic", lineheight = 0.9) +
+    theme_bw(base_size = 13) +
+    theme(panel.grid = element_blank(),
+          panel.border = element_rect(color = "black", fill = NA, linewidth = 0.8),
+          plot.title = element_text(hjust = 0.5, size = 13),
+          plot.margin = margin(t = 10, r = 15, b = 10, l = 10),
+          axis.text = element_text(color = "black"))
+}
+
+cor_by_group_hebonly_2000 <- merged_2000 %>%
+  filter(!is.na(tn93_distance), !is.na(abs_lfc), heb_category == "Biased") %>%
+  group_by(Lineage, Population, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(abs_lfc, tn93_distance, method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+
+print(cor_by_group_hebonly_2000)
+write_tsv(cor_by_group_hebonly_2000, file.path(out_dir_2000, "correlation_HEBonly_by_population_tissue.tsv"))
+
+hebonly_plots_2000 <- pmap(og_groups_2000, function(Population, Tissue) {
+  df_sub <- merged_2000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  stats_row <- cor_by_group_hebonly_2000 %>% filter(Population == !!Population, Tissue == !!Tissue)
+  plot_hebonly_2000(df_sub, stats_row, panel_title = glue("{Population} ({Tissue})"))
+})
+
+names(hebonly_plots_2000) <- glue("{og_groups_2000$Population}_{og_groups_2000$Tissue}")
+
+fig_hebonly_2000 <- wrap_plots(hebonly_plots_2000, ncol = 2)
+ggsave(file.path(out_dir_2000, "promoter_divergence_vs_HEBonly_Filtered_all_panels.png"), fig_hebonly_2000, width = 12, height = 14, dpi = 300)
+
+
+
+
+
+
+
+
+
+
 
 
 

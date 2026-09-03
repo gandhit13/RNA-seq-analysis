@@ -16,7 +16,7 @@
 # (hap_ref vs hap_test) for each population x tissue run, computed
 # automatically from col_data rather than hardcoded.
 
-
+ 
 # 1. Load libraries ------------------------------------------------------
 
 library(tidyverse)
@@ -718,17 +718,6 @@ for (i in seq_len(nrow(run_configs))) {
   
   all_model_results[[cfg$run_label]] <- run_glmm_models(heb, model_out_base)
 }
-
-
-
-
-
-
-
-
-
-
-
 
 
 

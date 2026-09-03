@@ -2894,7 +2894,7 @@ heb_res_list <- list(
 heb_res_list$axg_legs %>% head
 
 # Common OGs across lineages x haps
-common_ogs_vcf <- readRDS(file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
+#common_ogs_vcf <- readRDS(file.path(OUT_DESEQ2, "common_ogs_vcf_filtOG.rds"))
 cat("Common OG universe (common_ogs_vcf):", length(common_ogs_vcf), "\n")  # 6,528
 
 ## b. Subset to OGs with HEB ----------------------------------------------
@@ -3341,7 +3341,7 @@ if (!is.null(chitin_result)) plot_go_group_heatmap(chitin_result, "chitin", OUT_
 ## OG0006905 as "BTB"
 
 
-# Quantifying repeatability of HEB per ortholog ---------------------------
+# TO DO - Quantifying repeatability of HEB per ortholog ---------------------------
 
 # Put DESeq2 results into one long df
 res_list <- list(
