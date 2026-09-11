@@ -683,6 +683,101 @@ ggsave(file.path(dN_out_dir, "d_dN_ggbetween_axi_WB_log10.png"), fig_dN_axi_WB_l
 ggsave(file.path(dN_out_dir, "d_dN_ggbetween_axp_WB_log10.png"), fig_dN_axp_WB_log, width = 10, height = 6, dpi = 300)
 
 
+# 7. discontinued - Saving the gene list with dN values ----------------------------------------------------------
+
+dN_ranked <- merged %>%
+  filter(!is.na(dN)) %>%
+  distinct(OG, Lineage, Population, Tissue, dN) %>%
+  arrange(desc(dN))
+
+sco <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axg_axp_axi_allhaps.tsv",
+                  delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
+
+EGGNOG_DIR <- "/nesi/nobackup/ga02470/annotation/annevo_gemoma_combined/eggnog_whole_genomes"
+
+
+# Gene name lookup
+build_gene_name_lookup <- function(emapper_file) {
+  read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
+    rename(query = `#query`) %>%
+    dplyr::select(query, Preferred_name, Description) %>%
+    mutate(
+      gene        = gsub("\\.t\\d+$", "", query),
+      gene_name   = ifelse(Preferred_name == "-" | is.na(Preferred_name),
+                           NA_character_, Preferred_name),
+      description = ifelse(Description == "-" | is.na(Description),
+                           NA_character_, Description)
+    ) %>%
+    dplyr::select(gene, gene_name, description) %>%
+    distinct() %>%
+    filter(!(is.na(gene_name) & is.na(description)))  # drop rows with neither
+}
+
+gene_names_axg <- build_gene_name_lookup(file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"))
+gene_names_axp <- build_gene_name_lookup(file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"))
+gene_names_axi <- build_gene_name_lookup(file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"))
+
+
+# Lineage -> A and B haplotype SCO columns
+lineage_lookup <- list(AXG = gene_names_axg, AXP = gene_names_axp, AXI = gene_names_axi)
+
+annotate_dN_ranked <- function(df) {
+  df %>%
+    group_by(Lineage) %>%
+    group_modify(~ {
+      cols   <- lineage_sco_cols[[.y$Lineage[1]]]
+      lookup <- lineage_lookup[[.y$Lineage[1]]]
+      
+      gene_id_A <- gsub("\\.t\\d+$", "", sco[[cols["A"]]][match(.x$OG, sco$Orthogroup)])
+      gene_id_B <- gsub("\\.t\\d+$", "", sco[[cols["B"]]][match(.x$OG, sco$Orthogroup)])
+      
+      name_A <- lookup$gene_name[match(gene_id_A, lookup$gene)]
+      name_B <- lookup$gene_name[match(gene_id_B, lookup$gene)]
+      
+      desc_A <- lookup$description[match(gene_id_A, lookup$gene)]
+      desc_B <- lookup$description[match(gene_id_B, lookup$gene)]
+      
+      .x %>%
+        mutate(
+          gene_id_A   = gene_id_A,
+          gene_id_B   = gene_id_B,
+          gene_name   = ifelse(!is.na(name_A), name_A, name_B),
+          description = ifelse(!is.na(desc_A), desc_A, desc_B),
+          name_source = case_when(
+            !is.na(name_A) ~ "A",
+            !is.na(name_B) ~ "B",
+            TRUE            ~ NA_character_
+          ),
+          desc_source = case_when(
+            !is.na(desc_A) ~ "A",
+            !is.na(desc_B) ~ "B",
+            TRUE            ~ NA_character_
+          )
+        )
+    }) %>%
+    ungroup() %>%
+    arrange(desc(dN))
+}
+
+dN_ranked_annotated <- annotate_dN_ranked(dN_ranked)
+head(dN_ranked_annotated, 20)
+table(is.na(dN_ranked_annotated$gene_name)) #5384 with gene name, 18013 without gene name, so ~23% have gene names
+table(is.na(dN_ranked_annotated$description)) #20351 with description, 18013 without description, so ~87% have functional description
+
+write_tsv(dN_ranked_annotated, file.path(dN_out_dir, "OG_dN_ranked_annotated.tsv"))
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -29,6 +29,7 @@ populations <- tribble(
 )
 
 tissues <- c("legs", "ovary")
+POP_ORDER <- c("axi_PG", "axg", "axp_WB", "axi_WB")
 
 
 # 2. Load DESeq2 results ------------------------------------------------------------
@@ -831,6 +832,7 @@ heb$OG %>% unique %>% length #2,035
 
 heb_all %>% dplyr::count(Population, Tissue, direction)
 heb_all %>% dplyr::count(significant) 
+heb_all$Population <- factor(as.character(heb_all$Population), levels = POP_ORDER)
 
 # Create base model
 m_glmm_15 <- glmmTMB(all_genes_HEB_mag ~ Population * Tissue + direction + log2(baseMean) + (1 | OG),
@@ -955,12 +957,14 @@ dir.create("model_16", recursive = TRUE, showWarnings = FALSE)
 
 promoter_div_2000 <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_2000bp/3_outputs_gblocks/promoter_divergence_filtered.tsv") %>%
   select(OG, Lineage, tn93_distance)
+
 dnds_div <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/codeml/parsed_results/2_dNdS_HEB_analysis/codeml_filtered_dNdS.tsv") %>%
   select(OG, Lineage, dN, dS, dN_dS)
 
 heb_all_div_2000 <- heb_all %>%
   inner_join(promoter_div_2000, by = c("OG", "Lineage")) %>%
   inner_join(dnds_div, by = c("OG", "Lineage"))
+heb_all_div_2000$Population <- factor(as.character(heb_all_div_2000$Population), levels = POP_ORDER)
 
 dim(heb_all_div_2000) #11438
 dim(heb_all)   # 23263
@@ -1125,6 +1129,7 @@ dim(heb_all_dn) #23244
 dim(heb_all) #23263
 heb_all_dn$OG %>% unique %>% length
 heb_all_dn %>% dplyr::count(Population, Tissue)
+heb_all_dn$Population <- factor(as.character(heb_all_dn$Population), levels = POP_ORDER)
 
 
 ## Model -------------------------------------------------------------------
@@ -1261,6 +1266,7 @@ dim(heb_all_dn_high) #3679
 dim(heb_all_dn)
 heb_all_dn_high %>% dplyr::count(Population, Tissue)
 heb_all_dn_high$OG |> unique() |> length() #1975
+heb_all_dn_high$Population <- factor(as.character(heb_all_dn_high$Population), levels = POP_ORDER)
 
 
 ## Model -------------------------------------------------------------------
@@ -1384,6 +1390,282 @@ fig_dN_18
 ggsave("model_18/predicted_HEB_vs_dN.png", fig_dN_18, width = 7, height = 5, dpi = 300)
 
 
+# m_glmm_19 ----------------------------------------------------------------
+# all genes, with 2000bp promoter divergence only
+
+dir.create("model_19", recursive = TRUE, showWarnings = FALSE)
+
+## Merge heb_all with 2000bp promoter divergence (TN93) only -----
+heb_all_tn93 <- heb_all %>%
+  inner_join(promoter_div_2000, by = c("OG", "Lineage"))
+
+dim(heb_all_tn93) #11448
+dim(heb_all) #23263
+heb_all_tn93 %>% dplyr::count(Population, Tissue)
+heb_all_tn93$Population <- factor(as.character(heb_all_tn93$Population), levels = POP_ORDER)
+
+
+## Model -------------------------------------------------------------------
+
+m_glmm_19 <- glmmTMB(all_genes_HEB_mag ~ Population * Tissue +
+                       scale(tn93_distance) + log2(baseMean) + (1 | OG),
+                     data = heb_all_tn93, family = Gamma(link = "log"),
+                     dispformula = ~Population*Tissue)
+
+summary(m_glmm_19)
+Anova(m_glmm_19)
+check_collinearity(m_glmm_19)
+AIC(m_glmm_19)
+BIC(m_glmm_19)
+
+pdf("model_19/diagnostics_m_glmm_19.pdf", width = 10, height = 15)
+check_model(m_glmm_19)
+dev.off()
+
+res_19 <- simulateResiduals(fittedModel = m_glmm_19)
+plotResiduals(res_19, form = heb_all_tn93$Population)
+plotResiduals(res_19, form = heb_all_tn93$Tissue)
+
+
+## emmeans / pairwise comparisons -- m_glmm_19 --------------------------------
+
+### a. Marginal emmeans (no interaction) ---------------------------------------
+
+em_population_19 <- emmeans(m_glmm_19, ~ Population, type = "response")
+em_population_19
+pairs(em_population_19, adjust = "tukey")
+
+em_tissue_19 <- emmeans(m_glmm_19, ~ Tissue, type = "response")
+em_tissue_19
+pairs(em_tissue_19)
+
+write_csv(as.data.frame(pairs(em_population_19, adjust = "tukey")), "model_19/contrasts_population.csv")
+write_csv(as.data.frame(pairs(em_tissue_19)), "model_19/contrasts_tissue.csv")
+
+### b. Interaction emmeans -------------------------------------------------
+
+# Population | Tissue
+em_pop_by_tissue_19 <- emmeans(m_glmm_19, specs = pairwise ~ Population | Tissue,
+                               type = "response", infer = TRUE)
+em_pop_by_tissue_19$contrasts
+
+# Tissue | Population
+em_tissue_by_pop_19 <- emmeans(m_glmm_19, specs = pairwise ~ Tissue | Population,
+                               type = "response", infer = TRUE)
+em_tissue_by_pop_19$contrasts
+
+write_csv(as.data.frame(em_pop_by_tissue_19$contrasts), "model_19/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_19$contrasts), "model_19/contrasts_tissue_by_pop.csv")
+
+
+### c. Coefficient and estimated-means plots --------------------------------
+
+# Coefficient plot
+fig_coef_19 <- sjPlot::plot_model(m_glmm_19, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_19
+ggsave("model_19/m_glmm_19_coefficients.png", fig_coef_19, width = 8, height = 4, dpi = 300)
+
+# Estimated means: Population, marginal
+em_pop_df_19 <- as.data.frame(em_population_19)
+
+fig_pop_19 <- ggplot(heb_all_tn93, aes(x = Population, y = all_genes_HEB_mag)) +
+  geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
+  geom_pointrange(data = em_pop_df_19, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+                  colour = "black", size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_pop_19
+ggsave("model_19/estimated_means_population.png", fig_pop_19, width = 6, height = 4, dpi = 300)
+
+# Estimated means: Population x Tissue interaction
+em_int_plot_19 <- emmeans(m_glmm_19, ~ Population * Tissue, type = "response")
+em_int_df_19 <- as.data.frame(em_int_plot_19)
+
+fig_poptissue_19 <- ggplot(heb_all_tn93, aes(x = Population, y = all_genes_HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_19, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_19
+ggsave("model_19/estimated_means_pop_by_tissue.png", fig_poptissue_19, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_19 <- ggplot(em_int_df_19, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), all genes", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_19
+ggsave("model_19/interaction_plot.png", fig_interaction_19, width = 7, height = 4, dpi = 300)
+
+
+### d. Continuous predictor effect: promoter TN93 divergence ------------------
+
+anova_19 <- Anova(m_glmm_19)
+
+pred_tn93_19 <- ggpredict(m_glmm_19, terms = "tn93_distance [all]")
+
+coef_tn93_19 <- fixef(m_glmm_19)$cond["scale(tn93_distance)"]
+ci_tn93_19 <- confint(m_glmm_19, parm = "scale(tn93_distance)")
+label_tn93_19 <- glue("\u03B2 (scaled) = {round(coef_tn93_19, 3)}\n95% CI [{round(ci_tn93_19[1],3)}, {round(ci_tn93_19[2],3)}]\n\u03C7\u00B2(1) = {round(anova_19['scale(tn93_distance)','Chisq'],2)}, P = {format_pval_full(anova_19['scale(tn93_distance)','Pr(>Chisq)'])}")
+
+fig_tn93_19 <- ggplot() +
+  geom_point(data = heb_all_tn93, aes(x = tn93_distance, y = all_genes_HEB_mag), alpha = 0.15, size = 0.8, colour = "grey50") +
+  geom_line(data = pred_tn93_19, aes(x = x, y = predicted), colour = "#B0413E", linewidth = 0.9) +
+  geom_ribbon(data = pred_tn93_19, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#B0413E") +
+  annotate("text", x = Inf, y = Inf, label = label_tn93_19, hjust = 1.05, vjust = 1.1,
+           size = 3.4, fontface = "italic", lineheight = 0.9) +
+  labs(x = "promoter TN93 distance (2000bp)", y = "HEB magnitude (|log2FC|), all genes",
+       title = "Effect of promoter divergence on HEB magnitude, all genes (2000bp model)") +
+  theme_bw(base_size = 12)
+fig_tn93_19
+ggsave("model_19/predicted_HEB_vs_tn93.png", fig_tn93_19, width = 7, height = 5, dpi = 300)
+
+
+# m_glmm_20  --------------------------------------------------------------------
+
+# all genes, 500bp promoter TN93 divergence only (no dN)
+dir.create("model_20", recursive = TRUE, showWarnings = FALSE)
+
+## Merge heb_all with 500bp promoter divergence (TN93) only -----
+promoter_div <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/promoter_divergence/promoter_500bp/3_outputs_gblocks/promoter_divergence_filtered.tsv") %>%
+  select(OG, Lineage, tn93_distance)
+
+# Set the desired Population order once, before building emmeans objects
+POP_ORDER <- c("axi_PG", "axg", "axp_WB", "axi_WB")
+
+heb_all_tn93_500 <- heb_all %>%
+  inner_join(promoter_div, by = c("OG", "Lineage"))
+heb_all_tn93_500$Population <- factor(as.character(heb_all_tn93_500$Population), levels = POP_ORDER)
+
+dim(heb_all_tn93_500) #11647    
+dim(heb_all) #23263    
+heb_all_tn93_500 %>% dplyr::count(Population, Tissue)
+heb_all_tn93_500$OG |> unique() |> length() #2618
+
+## Model -------------------------------------------------------------------
+
+m_glmm_20 <- glmmTMB(all_genes_HEB_mag ~ Population * Tissue +
+                       scale(tn93_distance) + log2(baseMean) + (1 | OG),
+                     data = heb_all_tn93_500, family = Gamma(link = "log"),
+                     dispformula = ~Population*Tissue)
+
+summary(m_glmm_20)
+Anova(m_glmm_20)
+check_collinearity(m_glmm_20)
+AIC(m_glmm_20)
+BIC(m_glmm_20)
+
+pdf("model_20/diagnostics_m_glmm_20.pdf", width = 10, height = 15)
+check_model(m_glmm_20)
+dev.off()
+
+res_20 <- simulateResiduals(fittedModel = m_glmm_20)
+plotResiduals(res_20, form = heb_all_tn93_500$Population)
+plotResiduals(res_20, form = heb_all_tn93_500$Tissue)
+
+
+## emmeans / pairwise comparisons -- m_glmm_20 --------------------------------
+
+### a. Marginal emmeans (no interaction) ---------------------------------------
+
+em_population_20 <- emmeans(m_glmm_20, ~ Population, type = "response")
+em_population_20
+pairs(em_population_20, adjust = "tukey")
+
+em_tissue_20 <- emmeans(m_glmm_20, ~ Tissue, type = "response")
+em_tissue_20
+pairs(em_tissue_20)
+
+write_csv(as.data.frame(pairs(em_population_20, adjust = "tukey")), "model_20/contrasts_population.csv")
+write_csv(as.data.frame(pairs(em_tissue_20)), "model_20/contrasts_tissue.csv")
+
+### b. Interaction emmeans -------------------------------------------------
+
+# Population | Tissue
+em_pop_by_tissue_20 <- emmeans(m_glmm_20, specs = pairwise ~ Population | Tissue,
+                               type = "response", infer = TRUE)
+em_pop_by_tissue_20$contrasts
+
+# Tissue | Population
+em_tissue_by_pop_20 <- emmeans(m_glmm_20, specs = pairwise ~ Tissue | Population,
+                               type = "response", infer = TRUE)
+em_tissue_by_pop_20$contrasts
+
+write_csv(as.data.frame(em_pop_by_tissue_20$contrasts), "model_20/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_20$contrasts), "model_20/contrasts_tissue_by_pop.csv")
+
+
+### c. Coefficient and estimated-means plots --------------------------------
+
+# Coefficient plot
+fig_coef_20 <- sjPlot::plot_model(m_glmm_20, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_20
+ggsave("model_20/m_glmm_20_coefficients.png", fig_coef_20, width = 8, height = 4, dpi = 300)
+
+# Estimated means: Population, marginal
+em_pop_df_20 <- as.data.frame(em_population_20)
+
+fig_pop_20 <- ggplot(heb_all_tn93_500, aes(x = Population, y = all_genes_HEB_mag)) +
+  geom_jitter(alpha = 0.15, width = 0.15, size = 0.8, colour = "grey50") +
+  geom_pointrange(data = em_pop_df_20, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL),
+                  colour = "black", size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_pop_20
+ggsave("model_20/estimated_means_population.png", fig_pop_20, width = 6, height = 4, dpi = 300)
+
+# Estimated means: Population x Tissue interaction
+em_int_plot_20 <- emmeans(m_glmm_20, ~ Population * Tissue, type = "response")
+em_int_df_20 <- as.data.frame(em_int_plot_20)
+
+fig_poptissue_20 <- ggplot(heb_all_tn93_500, aes(x = Population, y = all_genes_HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_20, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_20
+ggsave("model_20/estimated_means_pop_by_tissue.png", fig_poptissue_20, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_20 <- ggplot(em_int_df_20, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), all genes", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_20
+ggsave("model_20/interaction_plot.png", fig_interaction_20, width = 7, height = 4, dpi = 300)
+
+
+### d. Continuous predictor effect: promoter TN93 divergence (500bp) --------
+
+anova_20 <- Anova(m_glmm_20)
+
+pred_tn93_20 <- ggpredict(m_glmm_20, terms = "tn93_distance [all]")
+
+coef_tn93_20 <- fixef(m_glmm_20)$cond["scale(tn93_distance)"]
+ci_tn93_20 <- confint(m_glmm_20, parm = "scale(tn93_distance)")
+label_tn93_20 <- glue("\u03B2 (scaled) = {round(coef_tn93_20, 3)}\n95% CI [{round(ci_tn93_20[1],3)}, {round(ci_tn93_20[2],3)}]\n\u03C7\u00B2(1) = {round(anova_20['scale(tn93_distance)','Chisq'],2)}, P = {format_pval_full(anova_20['scale(tn93_distance)','Pr(>Chisq)'])}")
+
+fig_tn93_20 <- ggplot() +
+  geom_point(data = heb_all_tn93_500, aes(x = tn93_distance, y = all_genes_HEB_mag), alpha = 0.15, size = 0.8, colour = "grey50") +
+  geom_line(data = pred_tn93_20, aes(x = x, y = predicted), colour = "#B0413E", linewidth = 0.9) +
+  geom_ribbon(data = pred_tn93_20, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#B0413E") +
+  annotate("text", x = Inf, y = Inf, label = label_tn93_20, hjust = 1.05, vjust = 1.1,
+           size = 3.4, fontface = "italic", lineheight = 0.9) +
+  labs(x = "promoter TN93 distance (500bp)", y = "HEB magnitude (|log2FC|), all genes",
+       title = "Effect of promoter divergence on HEB magnitude, all genes (500bp model)") +
+  theme_bw(base_size = 12)
+fig_tn93_20
+ggsave("model_20/predicted_HEB_vs_tn93.png", fig_tn93_20, width = 7, height = 5, dpi = 300)
 
 
 

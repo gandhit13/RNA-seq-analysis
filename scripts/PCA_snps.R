@@ -12,9 +12,6 @@ library(ggrepel)
 
 # 2. PCA using Eagle VCF files --------------------------------------------
 
-
-
-
 ## a. Load counts from Eagle-VCF to get gene coordinates ---------------------
 
 COUNT_DIR <- "/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts"
@@ -938,6 +935,99 @@ ggsave(file.path(OUT_PCA_CLI, "Cli_minDP3_maxDP200_miss30_minQ30_noOutliers_PCA_
 
 
 
+## (D) PCA with RNA-seq samples, AXX, CLF-TP ----------------------------------
+
+CLI_VCF_MISS90 <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/vcf/filtered/all_samples_legs_noCLM_minDP10_maxDP200_miss90.recode.vcf.gz"
+OUT_PCA_CLI_RETAINED <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/pca_retainedPops"
+dir.create(OUT_PCA_CLI_RETAINED, showWarnings = FALSE, recursive = TRUE)
+
+# Keeping following populations for PCA plot
+POPS_KEEP <- c("AXP_WB", "AXG_AB", "AXI_PG", "AXI_WB", "CLF_TP",
+               "AXX_AB", "AXX_TA", "AXP_MK")
+
+pop_colours_retained <- pop_colours[names(pop_colours) %in% POPS_KEEP]
+
+# 1. Load VCF
+cat("Loading CLI VCF (miss90)...\n")
+cli_vcf_r90 <- read.vcfR(CLI_VCF_MISS90, verbose = TRUE)
+cat("Variants:", nrow(cli_vcf_r90@gt), "| Samples:", ncol(cli_vcf_r90@gt) - 1, "\n")
+# Variants: 299179 | Samples: 74 
+
+# 2. Filter samples to retained populations only (only legs)
+cli_samples_r90  <- colnames(cli_vcf_r90@gt)[-1]
+cli_meta_all_r90 <- build_meta(cli_samples_r90)
+cli_meta_all_r90
+
+cli_keep_r90 <- cli_meta_all_r90$sample[
+  cli_meta_all_r90$population %in% POPS_KEEP &
+    !grepl("-H-|-M-", cli_meta_all_r90$sample) &
+    cli_meta_all_r90$sample != "AXP-WB-L"
+]
+cli_keep_r90
+
+cat("CLI populations kept:\n"); print(table(cli_meta_all_r90$population[cli_meta_all_r90$sample %in% cli_keep_r90]))
+## AXG_AB AXI_PG AXI_WB AXP_MK AXP_WB AXX_AB AXX_TA CLF_TP 
+## 5      5      4      4      5      5      5     5 
+
+cli_vcf_filt_r90 <- cli_vcf_r90[, c("FORMAT", cli_keep_r90)]
+cli_vcf_filt_r90
+
+# 3. Convert to numeric dosage
+cli_gt_num_r90 <- gt_to_dosage(cli_vcf_filt_r90)
+cat("CLI missing data proportion:", round(mean(is.na(cli_gt_num_r90)), 3), "\n")
+
+# 4. Run PCA filtering to miss90 at site level
+cli_pca_r90 <- run_vcf_pca(cli_gt_num_r90, miss_threshold = 0.1, label = "CLI retainedPops miss90")
+## CLI retainedPops miss90 PCA matrix: 38 samples x 23561 SNPs
+
+cli_var_exp_r90 <- round(get_eig(cli_pca_r90$pca)[1:5, "variance.percent"], 1)
+cat("CLI retainedPops variance explained (PC1-5):", cli_var_exp_r90, "\n")
+
+# 5. Metadata
+cli_meta_r90 <- build_meta(rownames(cli_pca_r90$gt_imp))
+
+# 6. Plot
+# Define shape groups for the ones used for RNA-seq HEB analysis and those not used
+SHAPE_GROUP_A <- c("AXP_WB", "AXG_AB", "AXI_WB", "AXI_PG")
+
+# Custom plot function with two shape groups
+plot_vcf_pca_retained <- function(pca_obj, meta, var_exp, title, subtitle = "") {
+  pca_df <- as.data.frame(pca_obj$ind$coord[, 1:3]) %>%
+    rownames_to_column("sample") %>%
+    left_join(meta, by = "sample") %>%
+    mutate(shape_group = ifelse(population %in% SHAPE_GROUP_A,
+                                "Downstream HEB analysis", "Other populations"))
+  
+  ggplot(pca_df, aes(x = Dim.1, y = Dim.2, colour = population)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "grey70", linewidth = 0.3) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey70", linewidth = 0.3) +
+    geom_point(aes(shape = shape_group), size = 3, alpha = 0.8) +
+    scale_colour_manual(values = pop_colours_retained, name = "Population") +
+    scale_shape_manual(values = c("Downstream HEB analysis" = 17, "Other populations" = 16),
+                       name = "Group") +
+    theme_classic(base_size = 12) +
+    theme(legend.position = "right") +
+    labs(x        = paste0("PC1 (", var_exp[1], "%)"),
+         y        = paste0("PC2 (", var_exp[2], "%)"),
+         title    = title,
+         subtitle = subtitle)
+}
+
+cli_p_pca_r90 <- plot_vcf_pca_retained(
+  cli_pca_r90$pca, cli_meta_r90, cli_var_exp_r90,
+  title    = "CLI ref PCA - retained populations (minDP10_maxDP200_miss90_minQ30)",
+  subtitle = paste0(ncol(cli_pca_r90$gt_imp), " SNPs | ", nrow(cli_pca_r90$gt_imp), " samples")
+)
+
+cli_p_pca_r90
+
+ggsave(file.path(OUT_PCA_CLI_RETAINED, "Cli_retainedPops_minDP10_maxDP200_miss90_minQ30_PCA_PC1v2.pdf"),
+       cli_p_pca_r90, width = 10, height = 8)
+saveRDS(list(pca = cli_pca_r90$pca, meta = cli_meta_r90),
+        file.path(OUT_PCA_CLI_RETAINED, "Cli_retainedPops_minDP10_maxDP200_miss90_minQ30_pca_results.rds"))
+
+
+
 # 4. PCA with AXX_A1 reference -------------------------------------------------
 
 
@@ -1242,6 +1332,73 @@ saveRDS(
   file.path(OUT_PCA_AXX, "AxxA1_minDP10_maxDP200_minQ30_pca_results.rds")
 )
 
+## (D) PCA with RNA-seq samples, AXX, CLF-TP - AXX_A1 ref ---------------------
+
+AXX_VCF_MISS90 <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_axxA1/vcf/filtered/all_samples_legs_noCLM_minDP10_maxDP200_miss90.recode.vcf.gz"
+
+OUT_PCA_AXX_RETAINED <- "/nesi/nobackup/ga02470/rnaseq_map/bcftools_axxA1/pca_retainedPops"
+dir.create(OUT_PCA_AXX_RETAINED, showWarnings = FALSE, recursive = TRUE)
+
+# Keeping following populations for PCA plot
+POPS_KEEP <- c("AXP_WB", "AXG_AB", "AXI_PG", "AXI_WB", "CLF_TP",
+               "AXX_AB", "AXX_TA", "AXP_MK")
+
+pop_colours_retained <- pop_colours[names(pop_colours) %in% POPS_KEEP]
+
+# 1. Load VCF
+axx_vcf_r90 <- read.vcfR(AXX_VCF_MISS90, verbose = TRUE)
+cat("Variants:", nrow(axx_vcf_r90@gt), "| Samples:", ncol(axx_vcf_r90@gt) - 1, "\n")
+## Variants: 285896 | Samples: 74 
+
+# 2. Filter samples to retained populations only (only legs)
+axx_samples_r90  <- colnames(axx_vcf_r90@gt)[-1]
+axx_meta_all_r90 <- build_meta(axx_samples_r90)
+axx_meta_all_r90
+
+axx_keep_r90 <- axx_meta_all_r90$sample[
+  axx_meta_all_r90$population %in% POPS_KEEP &
+    !grepl("-H-|-M-", axx_meta_all_r90$sample) &
+    axx_meta_all_r90$sample != "AXP-WB-L"
+]
+axx_keep_r90
+
+cat("AXX populations kept:\n"); print(table(axx_meta_all_r90$population[axx_meta_all_r90$sample %in% axx_keep_r90]))
+#AXG_AB AXI_PG AXI_WB AXP_MK AXP_WB AXX_AB AXX_TA CLF_TP 
+#5      5      4      4      5      5      5      5
+
+axx_vcf_filt_r90 <- axx_vcf_r90[, c("FORMAT", axx_keep_r90)]
+axx_vcf_filt_r90
+
+# 3. Convert to numeric dosage
+axx_gt_num_r90 <- gt_to_dosage(axx_vcf_filt_r90)
+cat("AXX missing data proportion:", round(mean(is.na(axx_gt_num_r90)), 3), "\n")
+
+# 4. Run PCA filtering to miss90 at site level
+axx_pca_r90 <- run_vcf_pca(axx_gt_num_r90, miss_threshold = 0.1, label = "AXX retainedPops miss90")
+# AXX retainedPops miss90 PCA matrix: 38 samples x 22357 SNPs
+axx_var_exp_r90 <- round(get_eig(axx_pca_r90$pca)[1:5, "variance.percent"], 1)
+cat("AXX retainedPops variance explained (PC1-5):", axx_var_exp_r90, "\n")
+# AXX retainedPops variance explained (PC1-5): 64.5 6.9 6.1 5 3.7 
+
+
+# 5. Metadata
+axx_meta_r90 <- build_meta(rownames(axx_pca_r90$gt_imp))
+
+# 6. Plot (reuses SHAPE_GROUP_A and plot_vcf_pca_retained() already defined above)
+axx_p_pca_r90 <- plot_vcf_pca_retained(
+  axx_pca_r90$pca, axx_meta_r90, axx_var_exp_r90,
+  title    = "AXX_A1 ref PCA - retained populations (minDP10_maxDP200_miss90_minQ30)",
+  subtitle = paste0(ncol(axx_pca_r90$gt_imp), " SNPs | ", nrow(axx_pca_r90$gt_imp), " samples")
+)
+
+axx_p_pca_r90
+
+ggsave(file.path(OUT_PCA_AXX_RETAINED, "AxxA1_retainedPops_minDP10_maxDP200_miss90_minQ30_PCA_PC1v2.pdf"),
+       axx_p_pca_r90, width = 10, height = 8)
+
+saveRDS(list(pca = axx_pca_r90$pca, meta = axx_meta_r90),
+        file.path(OUT_PCA_AXX_RETAINED, "AxxA1_retainedPops_minDP10_maxDP200_miss90_minQ30_pca_results.rds"))
+
 
 
 # 5. PCA - Only Acanthoxyla --------------------------------------------------
@@ -1359,8 +1516,6 @@ cli_results <- run_full_pca_pipeline(
   out_dir  = "/nesi/nobackup/ga02470/rnaseq_map/bcftools_cli/pca_RNAseq_pop",
   ref_label = "Cli"
 )
-
-
 
 
 # 6. Check missingness -------------------------------------------------------
