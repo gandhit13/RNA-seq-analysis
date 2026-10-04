@@ -1,3 +1,7 @@
+# Below models were run for the DESeq2 filter for minimum 10 counts across all samples. 
+# I upgraded the filter to min 10 counts >= min(samples per hap). 
+# See updated script with the new DESeq2 outputs and models
+
 
 # 1. Setup ------------------------------------------------------------------------
 

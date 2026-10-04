@@ -3699,6 +3699,259 @@ View(cc_cross_tissue@compareClusterResult)
 ## all ribo
 
 
+# 11. Correlate HEB magnitude with overall expression -----------------------------
+
+## Per-OG mean log2TPM across A and B
+expr_per_og <- gene_scatter_df %>%
+  mutate(mean_log2TPM = (log2TPM_A + log2TPM_B) / 2) %>%
+  # calculate mean log2TPM per population x tissue
+  group_by(Orthogroup, Population, Tissue) %>%
+  summarise(
+    mean_log2TPM = mean(mean_log2TPM),
+    log2TPM_A    = mean(log2TPM_A),
+    log2TPM_B    = mean(log2TPM_B),
+    .groups = "drop"
+  )
+
+expr_per_og
+
+## Join log2TPM values onto DESeq2 HEB results 
+heb_expr <- heb_raw %>%
+  left_join(pop_map, by = c("Population" = "deseq2_prefix")) %>%
+  inner_join(expr_per_og,
+             by = c("OG" = "Orthogroup", "Population.y" = "Population", "Tissue"))
+
+heb_expr
+colnames(heb_expr)
+table(heb_expr$Population, heb_expr$Tissue) 
+
+## Restrict to significant HEB genes, keep bias direction
+sig_ogs_dir <- heb_raw %>%
+  filter(!is.na(padj), padj < 0.05) %>%
+  mutate(Direction = if_else(log2FoldChange > 0, "A_biased", "B_biased")) %>%
+  select(OG, Population, Tissue, Direction) %>%
+  distinct()
+
+heb_expr_sig <- heb_expr %>%
+  inner_join(sig_ogs_dir, by = c("OG", "Population", "Tissue"))
+
+colnames(heb_expr_sig)
+dim(heb_expr_sig) #4129
+table(heb_expr_sig$Population.y, heb_expr_sig$Direction) # only significant genes retained
+
+## Helper to format p-values for display
+rmat_pval_full <- function(p) {
+  if (is.na(p)) return("NA")
+  if (p == 0) return("< 2.2e-16") 
+  if (p < 0.0001) {
+    formatC(p, format = "e", digits = 2)   # e.g. "3.21e-08"
+  } else {
+    formatC(p, format = "f", digits = 4)   # e.g. "0.0021"
+  }
+}
+
+## Precompute Spearman stats for all significant HEB genes, per pop x tissue
+cor_all <- heb_expr_sig %>%
+  group_by(Population.y, Tissue) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  rowwise() %>%
+  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p), ", n = ", n)) %>%
+  ungroup()
+
+print(cor_all)
+
+## Precompute Spearman stats, split by bias direction, per pop x tissue
+cor_by_dir <- heb_expr_sig %>%
+  group_by(Population.y, Tissue, Direction) %>%
+  summarise(
+    rho = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
+    p   = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
+    n   = n(),
+    .groups = "drop"
+  ) %>%
+  rowwise() %>%
+  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p), ", n = ", n)) %>%
+  ungroup() %>%
+  mutate(label_vjust = if_else(Direction == "A_biased", 1.5, 3))
+
+print(cor_by_dir)
+
+## Correlation between HEB genes and HEB expression levels
+p_heb_expr_all <- ggplot(heb_expr_sig, aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
+  geom_point(alpha = 0.15, size = 0.6) +
+  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_all, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
+            inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       title = "HEB magnitude vs HEB expression level") +
+  theme_bw()
+
+p_heb_expr_all
+
+## Coloured by HEB direction
+p_heb_expr_bydir <- ggplot(heb_expr_sig, aes(x = mean_log2TPM, y = abs(log2FoldChange), color = Direction)) +
+  geom_point(alpha = 0.15, size = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_by_dir, aes(x = -Inf, y = Inf, label = label, color = Direction, vjust = label_vjust),
+            hjust = -0.1, size = 3,
+            inherit.aes = FALSE, show.legend = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  scale_color_manual(values = c(A_biased = "steelblue", B_biased = "darkorange")) +
+  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       color = "Bias direction",
+       title = "HEB magnitude vs HEB expression level") +
+  theme_bw()
+
+p_heb_expr_bydir
+
+## A biased genes only
+p_heb_expr_Abiased <- ggplot(heb_expr_sig %>% filter(Direction == "A_biased"),
+                             aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
+  geom_point(alpha = 0.15, size = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_by_dir %>% filter(Direction == "A_biased"),
+            aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
+            inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       title = "A-biased gene magnitude vs HEB expression level") +
+  theme_bw()
+
+p_heb_expr_Abiased
+
+## B biased genes only
+p_heb_expr_Bbiased <- ggplot(heb_expr_sig %>% filter(Direction == "B_biased"),
+                             aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
+  geom_point(alpha = 0.15, size = 0.6, color = "darkorange") +
+  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_by_dir %>% filter(Direction == "B_biased"),
+            aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
+            inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       title = "B-biased gene magnitude vs HEB expression level") +
+  theme_bw()
+
+p_heb_expr_Bbiased
+
+
+## Save
+outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
+
+ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_allgenes.png"), p_heb_expr_all, width = 12, height = 7, dpi = 300)
+ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_byDirection.png"), p_heb_expr_bydir, width = 12, height = 7, dpi = 300)
+ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_Abiased.png"), p_heb_expr_Abiased, width = 12, height = 7, dpi = 300)
+ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_Bbiased.png"), p_heb_expr_Bbiased, width = 12, height = 7, dpi = 300)
+
+write_tsv(cor_all,    file.path(outdir, "correlation_HEBmag_vs_expression_allgenes.tsv"))
+write_tsv(cor_by_dir, file.path(outdir, "correlation_HEBmag_vs_expression_byDirection.tsv"))
+
+
+
+# HEB log2FC vs expression of all genes -----------------------------------
+
+## Precompute Spearman stats, all tested genes (no significance filter), per pop x tissue
+cor_all_genes <- heb_expr_tagged %>%
+  group_by(Population.y, Tissue) %>%
+  summarise(
+    rho    = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
+    p      = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
+    n      = n(),
+    n_heb  = sum(HEB_status == "Significant HEB"),
+    .groups = "drop"
+  ) %>%
+  rowwise() %>%
+  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p),
+                        "\nn total = ", n, ", n HEB = ", n_heb)) %>%
+  ungroup()
+
+print(cor_all_genes)
+
+## Tag each gene as significant HEB or not, for coloring
+
+heb_expr_tagged <- heb_expr %>%
+  mutate(HEB_status = if_else(!is.na(padj) & padj < 0.05, "Significant HEB", "Not significant"))
+
+## HEB magnitude vs expression, all tested genes, coloured by significance -
+p_heb_expr_alltested <- ggplot(heb_expr_tagged, aes(x = mean_log2TPM, y = abs(log2FoldChange), color = HEB_status)) +
+  geom_point(alpha = 0.15, size = 0.5) +
+  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_all_genes, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.3, size = 3, color = "black",
+            inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  scale_color_manual(values = c("Significant HEB" = "firebrick", "Not significant" = "grey70")) +
+  labs(x = expression("Overall expression level (average of A and B subgenome " * log[2] * "TPM)"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       color = "HEB status",
+       title = "HEB magnitude vs overall subgenome expression level") +
+  theme_bw()
+
+p_heb_expr_alltested
+
+## Save
+outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
+
+ggsave(file.path(outdir, "HEBmag_vs_subgenome_expression.png"), p_heb_expr_alltested, width = 14, height = 7, dpi = 300)
+write_tsv(cor_all_genes, file.path(outdir, "correlation_HEBmag_vs_subgenome_expression.tsv"))
+
+
+
+## Tag each gene as significant HEB or not, for coloring ---------------------
+
+heb_expr_basemean_tagged <- heb_expr_basemean %>%
+  mutate(HEB_status = if_else(!is.na(padj) & padj < 0.05, "Significant HEB", "Not significant"))
+
+## Precompute Spearman stats, all tested genes, plus counts of HEB vs total --
+
+cor_basemean <- heb_expr_basemean_tagged %>%
+  group_by(Population.y, Tissue) %>%
+  summarise(
+    rho   = suppressWarnings(cor.test(log2_baseMean, abs(log2FoldChange), method = "spearman"))$estimate,
+    p     = suppressWarnings(cor.test(log2_baseMean, abs(log2FoldChange), method = "spearman"))$p.value,
+    n     = n(),
+    n_heb = sum(HEB_status == "Significant HEB"),
+    .groups = "drop"
+  ) %>%
+  rowwise() %>%
+  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p),
+                        "\nn total = ", n, ", n HEB = ", n_heb)) %>%
+  ungroup()
+
+print(cor_basemean)
+
+## HEB magnitude vs DESeq2-normalized expression, coloured by significance ---
+
+p_heb_basemean <- ggplot(heb_expr_basemean_tagged, aes(x = log2_baseMean, y = abs(log2FoldChange), color = HEB_status)) +
+  geom_point(alpha = 0.15, size = 0.5) +
+  geom_smooth(aes(group = 1), method = "lm", color = "black", se = TRUE, linewidth = 0.7) +
+  geom_text(data = cor_basemean, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.3, size = 3, color = "black",
+            inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population.y) +
+  scale_color_manual(values = c("Significant HEB" = "firebrick", "Not significant" = "grey70")) +
+  labs(x = expression(log[2]("DESeq2 baseMean + 1")),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
+       color = "HEB status",
+       title = "HEB magnitude vs DESeq2-normalized expression level") +
+  theme_bw()
+
+p_heb_basemean
+
+
 
 
 

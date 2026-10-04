@@ -1,3 +1,11 @@
+# Plotting sequence divergence between haps across all 5 populations
+# To see how many variants per kb were identified for EAGLE-VCF classification
+# Showed the AB hybrids had the same distribution of variants between A and B
+# But AXX had fewer variants between the haps
+# DISCONTINUED AXX analysis
+# Dont need to show the plots below bc I'll report on the variants instead
+
+
 library(tidyverse)
 setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/axx_deseq2_eagleVCF/QC")
 

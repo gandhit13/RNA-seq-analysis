@@ -1191,7 +1191,7 @@ write_csv(as.data.frame(em_tissue_by_pop_17$contrasts), "model_17/contrasts_tiss
 fig_coef_17 <- sjPlot::plot_model(m_glmm_17, show.values = TRUE, value.offset = 0.3, title = "") +
   theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
 fig_coef_17
-ggsave("model_17/m_glmm_17_coefficients.png", fig_coef_17, width = 8, height = 4, dpi = 300)
+ggsave("model_17/m_glmm_17_coefficients.png", fig_coef_17, width = 8, height = 8, dpi = 300)
 
 # Estimated means: Population, marginal
 em_pop_df_17 <- as.data.frame(em_population_17)
@@ -1230,6 +1230,7 @@ fig_interaction_17
 ggsave("model_17/interaction_plot.png", fig_interaction_17, width = 7, height = 4, dpi = 300)
 
 
+
 ### d. Continuous predictor effect: dN ---------------------------------------
 
 anova_17 <- Anova(m_glmm_17)
@@ -1251,6 +1252,80 @@ fig_dN_17 <- ggplot() +
   theme_bw(base_size = 12)
 fig_dN_17
 ggsave("model_17/predicted_HEB_vs_dN.png", fig_dN_17, width = 7, height = 5, dpi = 300)
+
+
+# Forest plot of pairwise contrasts -------------------------------------------
+
+## 1. Build contrast tables (CI + p-value together via summary(infer=c(TRUE,TRUE)))
+
+pop_marg <- as.data.frame(summary(pairs(em_population_17), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Population (marginal)", Tissue = NA, Population = NA)
+
+tissue_marg <- as.data.frame(summary(pairs(em_tissue_17), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Tissue (marginal)", Tissue = NA, Population = NA)
+
+pop_by_tissue <- as.data.frame(summary(em_pop_by_tissue_17$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", Tissue), Population = NA)
+
+tissue_by_pop <- as.data.frame(summary(em_tissue_by_pop_17$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Tissue | ", Population), Tissue = NA)
+
+## 2. Combine, attach significance --------------------------------------------
+
+forest_df_ci <- bind_rows(pop_marg, tissue_marg, pop_by_tissue, tissue_by_pop) %>%
+  dplyr::mutate(sig = case_when(p.value < 0.001 ~ "***",
+                                p.value < 0.01  ~ "**",
+                                p.value < 0.05  ~ "*",
+                                TRUE ~ "ns"))
+
+## 3. Build simplified labels --------------------------------------------
+
+forest_df_ci <- forest_df_ci %>%
+  dplyr::mutate(
+    g1 = str_trim(str_split_fixed(contrast, " / ", 2)[,1]),
+    g2 = str_trim(str_split_fixed(contrast, " / ", 2)[,2]),
+    label = case_when(
+      !is.na(Tissue)     ~ paste0(g1, "_", Tissue, " vs ", g2, "_", Tissue),
+      !is.na(Population) ~ paste0(g1, "_", Population, " vs ", g2, "_", Population),
+      TRUE               ~ paste0(g1, " vs ", g2)
+    )
+  )
+
+forest_df_ci <- forest_df_ci %>%
+  dplyr::mutate(
+    group_order = case_when(
+      Comparison_type == "Population (marginal)" ~ 1,
+      Comparison_type == "Tissue (marginal)"      ~ 2,
+      str_starts(Comparison_type, "Population \\|") ~ 3,
+      str_starts(Comparison_type, "Tissue \\|")      ~ 4,
+      TRUE ~ 5
+    )
+  ) %>%
+  arrange(group_order, Comparison_type, desc(ratio)) %>%
+  dplyr::mutate(label = forcats::fct_inorder(label))
+
+## 4. Plot ----------------------------------------------------------------
+
+fig_forest_17 <- ggplot(forest_df_ci, 
+                        aes(x = ratio, y = label, colour = sig != "ns")) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL)) +
+  geom_text(aes(label = sig, x = asymp.UCL), hjust = -0.3, size = 3.5, colour = "black") +
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  scale_y_discrete(limits = rev(levels(forest_df_ci$label))) +   # keep block order top-to-bottom
+  scale_x_log10() +
+  labs(x = "Ratio (log scale)", y = NULL,
+       title = "Pairwise contrasts: HEB magnitude") +
+  theme_bw(base_size = 11)
+fig_forest_17
+
+
+ggsave("model_17/forest_plot_contrasts.png", fig_forest_17, width = 9, height = 8, dpi = 300)
+
+
+
+
+
 
 
 # m_glmm_18 ------------------------------------------------------------------

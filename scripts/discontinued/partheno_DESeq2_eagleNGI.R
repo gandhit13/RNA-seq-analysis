@@ -1,3 +1,9 @@
+# Below script used NGI method for read classification 
+# And then trialled log2TPM and DESeq2 using default and empirical normalisation methods
+# E.g.: For AAB tried DESeq2 with 2:1 model, and so on
+# I discontinued this because NGI classification was unreliable and DESeq2 default is the way to go
+
+
 # Load libraries ----------------------------------------------------------
 
 library(tidyverse)

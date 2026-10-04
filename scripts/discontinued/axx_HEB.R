@@ -1,3 +1,5 @@
+# Discontinued because there was no way to split reads across the AXX haps
+
 # 1. Load libraries ----------------------------------------------------------
 
 library(tidyverse)
