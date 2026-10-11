@@ -1,4 +1,3 @@
-
 # Load libraries ----------------------------------------------------------
 
 library(tidyverse)
@@ -10,11 +9,31 @@ library(ggstatsplot)
 library(ggsignif)
 library(DESeq2)
 library(tidyr)
-library(rstatix) 
-library(ggstatsplot)
+library(rstatix)
 library(patchwork)
+library(UpSetR)
 
 setwd("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC")
+
+
+# Paths shared with MAIN__partheno_DESeq2 ----------------------------------
+
+SCO_FILE       <- "/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axg_axp_axi_allhaps.tsv"
+OG_REMOVE_FILE <- "/nesi/nobackup/ga02470/gene_trees/rephasing_HEB_OGgenes/OGs_to_remove_from_DESeq2.txt"
+
+# 6,528 OGs used in the main analysis
+MAIN_OGS_FILE  <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/common_ogs_vcf_filtOG.rds"
+
+# Output for this mapping trial
+OUT_TRIAL <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/mapping_trials_filtOG_padj0.05_min10counts"
+dir.create(OUT_TRIAL, showWarnings = FALSE, recursive = TRUE)
+
+
+# Load non-reciprocally monophyletic (NRM) OGs to remove ------------------
+
+og_remove <- readLines(OG_REMOVE_FILE)
+og_remove <- og_remove[og_remove != ""]
+cat("NRM OGs to remove:", length(og_remove), "\n") # 998
 
 
 # Load TPM df of Acanthoxyla & Clitarchus --------------------------------
@@ -36,8 +55,8 @@ load_tpm <- function(path, genome){
 }
 
 # Load TPM tables
-tpm_eagle_vcf_A <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/featureCounts/axi_A_eagle_gene_counts_tpm.txt", "eagle_vcf_A")
-tpm_eagle_vcf_B1 <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/featureCounts/axi_B1_eagle_gene_counts_tpm.txt", "eagle_vcf_B1")
+tpm_eagle_vcf_A <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts/axi_PG_A_eagleVCF_gene_counts_tpm.txt", "eagle_vcf_A")
+tpm_eagle_vcf_B1 <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts/axi_PG_B1_eagleVCF_gene_counts_tpm.txt", "eagle_vcf_B1")
 
 tpm_star_A <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/axi/axi_PG_1_star/featurecounts_Star/axi_A_star_gene_counts_tpm.txt", "star_A")
 tpm_star_B1 <- load_tpm("/nesi/nobackup/ga02470/rnaseq_map/axi/axi_PG_1_star/featurecounts_Star/axi_B1_star_gene_counts_tpm.txt", "star_B1")
@@ -195,12 +214,11 @@ eagle_ngi_B1_log2 <- log2_avg(eagle_ngi_B1_avg)
 
 
 
-
 # Subset to single-copy homoeologous genes per lineage ----------------------------
 
 # All three OG tables are the same file, so just read once
 axi_ogs <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axi_AvB1.tsv",
-                  delim = "\t") %>%
+                      delim = "\t") %>%
   as.data.frame() %>%
   mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
 
@@ -227,15 +245,14 @@ eagle_ngi_A_ortho  <- subset_to_sco(eagle_ngi_A_log2,  axi_ogs, "axi_A",  c("avg
 eagle_ngi_B1_ortho <- subset_to_sco(eagle_ngi_B1_log2, axi_ogs, "axi_B1", c("avg_L", "avg_O", "log2_L", "log2_O"))
 
 
-# Find shared orthogroups between A and B1 for each method
-shared_eagle_vcf <- intersect(eagle_vcf_A_ortho$Orthogroup,  eagle_vcf_B1_ortho$Orthogroup)
-shared_star      <- intersect(star_A_ortho$Orthogroup,       star_B1_ortho$Orthogroup)
-shared_eagle_ngi <- intersect(eagle_ngi_A_ortho$Orthogroup,  eagle_ngi_B1_ortho$Orthogroup)
+# Find shared orthogroups between A and B1 for each method, minus NRM OGs
+shared_eagle_vcf <- setdiff(intersect(eagle_vcf_A_ortho$Orthogroup, eagle_vcf_B1_ortho$Orthogroup), og_remove)
+shared_star      <- setdiff(intersect(star_A_ortho$Orthogroup,      star_B1_ortho$Orthogroup),      og_remove)
+shared_eagle_ngi <- setdiff(intersect(eagle_ngi_A_ortho$Orthogroup, eagle_ngi_B1_ortho$Orthogroup), og_remove)
 
-message("Shared orthogroups eagle_vcf: ", length(shared_eagle_vcf)) #6380
-message("Shared orthogroups star: ", length(shared_star)) #7405
-message("Shared orthogroups eagle_ngi: ", length(shared_eagle_ngi)) #6940
-
+message("Shared orthogroups eagle_vcf (NRM removed): ", length(shared_eagle_vcf)) #6023
+message("Shared orthogroups star (NRM removed): ",      length(shared_star)) #6927
+message("Shared orthogroups eagle_ngi (NRM removed): ", length(shared_eagle_ngi)) #6499
 
 # Filter to shared set per method
 eagle_vcf_A_ortho  <- eagle_vcf_A_ortho  %>% filter(Orthogroup %in% shared_eagle_vcf)
@@ -282,6 +299,8 @@ hap_colours_group <- c(
   "eagle_ngi_A"  = "#4A7BB7", "eagle_ngi_B1" = "#D76C6C"
 )
 
+method_order <- c("star_A", "star_B1", "eagle_ngi_A", "eagle_ngi_B1", "eagle_vcf_A", "eagle_vcf_B1")
+
 comparisons_methods <- list(
   c("eagle_vcf_A", "eagle_vcf_B1"),
   c("star_A",      "star_B1"),
@@ -314,21 +333,16 @@ make_methods_plot <- function(tissue_val) {
   dat <- all_methods_long %>% 
     filter(tissue == tissue_val) %>%
     mutate(group = factor(group, levels = method_order))
-
-  stats_tissue <- stats_methods %>%
-    filter(tissue == tissue_val) %>%
-    mutate(method = factor(method, levels = c("star", "eagle_ngi", "eagle_vcf"))) %>%
-    arrange(method)
-
-  # Build labels in same order as comparisons_methods
-  labels <- stats_tissue$label[match(
-    c("star", "eagle_ngi", "eagle_vcf"),
-    stats_tissue$method
-  )]
-
+ 
+  stats_tissue <- stats_methods %>% filter(tissue == tissue_val)
+  
+  # Method name for each bracket, e.g. c("eagle_vcf_A","eagle_vcf_B1") -> "eagle_vcf"
+  bracket_methods <- sapply(comparisons_methods, function(x) sub("_A$", "", x[1]))
+  labels <- stats_tissue$label[match(bracket_methods, stats_tissue$method)]
+   
   y_max       <- max(dat$log2TPM, na.rm = TRUE)
   y_positions <- rep(y_max + 2, 3)
-
+  
   ggbetweenstats(
     data                 = dat,
     x                    = group,
@@ -364,11 +378,10 @@ plot_ovary <- make_methods_plot("Ovary")
 plot_leg
 plot_ovary
 
-ggsave("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots/mapping_methods_axiAvB1_log2TPM_leg.pdf",
+ggsave(file.path(OUT_TRIAL, "mapping_methods_axiAvB1_log2TPM_leg.pdf"),
        plot_leg,   width = 12, height = 7)
-ggsave("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/2_log2TPM_plots/mapping_methods_axiAvB1_log2TPM_ovary.pdf",
+ggsave(file.path(OUT_TRIAL, "mapping_methods_axiAvB1_log2TPM_ovary.pdf"),
        plot_ovary, width = 12, height = 7)
-
 
 
 # Load counts -------------------------------------------------------------
@@ -415,8 +428,9 @@ counts_star_B1      <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/axi/axi
 counts_eagle_ngi_A  <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/axi/axi_PG_3_counts/axi_A_eagle_gene_counts.txt",                   "eagle_ngi",  "A")
 counts_eagle_ngi_B1 <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/axi/axi_PG_3_counts/axi_B1_eagle_gene_counts.txt",                  "eagle_ngi",  "B1")
 
-counts_eagle_vcf_A  <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/featureCounts/axi_A_eagle_gene_counts.txt",               "eagle_vcf",  "A")
-counts_eagle_vcf_B1 <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/featureCounts/axi_B1_eagle_gene_counts.txt",              "eagle_vcf",  "B1")
+# Same Eagle-VCF counts as MAIN section 2, so the VCF arm reproduces the main AXI_PG result
+counts_eagle_vcf_A  <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts/axi_PG_A_eagleVCF_gene_counts.txt",  "eagle_vcf", "A")
+counts_eagle_vcf_B1 <- clean_one_file("/nesi/nobackup/ga02470/rnaseq_map/counts_eagleVCF/raw_counts/axi_PG_B1_eagleVCF_gene_counts.txt", "eagle_vcf", "B1")
 
 genes_by_threshold <- function(df, name) {
   sample_cols <- colnames(df)[7:ncol(df)]
@@ -445,155 +459,159 @@ print(gene_count_summary)
 
 
 
-# DESeq2 Eagle VCF and STAR -----------------------------------------------------------
+# DESeq2 for all three mapping methods -------------------------------------
+# Mirrors MAIN__partheno_DESeq2 sections 4-11:
+#   same SCO table, NRM OG filter, >= 10 counts in >= smallestGroupSize samples,
+#   paired design (~ sample_id + haplotype), padj <= 0.05
 
-## Subset counts to single-copy orthologs across 4 lineages -------------------------
+## Load single-copy orthologs (MAIN section 4) ----
 
-# Read single copy orthologs 
-sco <- read_delim("/nesi/nobackup/ga02470/rnaseq_map/orthofinder/results/Results_May02/Orthogroups/SCO_axg_axp_axi_allhaps.tsv",
-                  delim = "\t") %>% as.data.frame()
+sco <- read_delim(SCO_FILE, delim = "\t") %>%
+  as.data.frame() %>%
+  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$")))
 
-# cleaning the ortholog df by removing transcript IDs (.t1) from gene IDs 
-# also including only the cols of interest
-sco <- sco %>%
-  mutate(across(-Orthogroup, ~str_remove(.x, "\\.t\\d+$"))) 
-
-head(sco)
-dim(sco) #8808 7
+cat("SCO dimensions:", dim(sco), "\n") # 8807
 
 
-# Define sample columns 
-axi_PG_sample_cols <- grep("^AXI-PG-", colnames(counts_eagle_vcf_A), value = TRUE)
+## Subset counts to SCO genes (MAIN section 5) ----
 
+# Samples present in every method
+axi_PG_sample_cols <- Reduce(intersect, list(
+  grep("^AXI-PG-", colnames(counts_star_A),       value = TRUE),
+  grep("^AXI-PG-", colnames(counts_eagle_ngi_A),  value = TRUE),
+  grep("^AXI-PG-", colnames(counts_eagle_vcf_A),  value = TRUE)
+))
+cat("AXI_PG samples:", axi_PG_sample_cols, "\n")
 
-# Function to subset counts to SCO genes and attach Orthogroup
 subset_to_sco <- function(counts_df, sco_df, sco_col, sample_cols) {
   counts_df %>%
     filter(Geneid %in% sco_df[[sco_col]]) %>%
-    left_join(sco_df %>% select(Orthogroup, all_of(sco_col)),
+    left_join(sco_df %>% dplyr::select(Orthogroup, all_of(sco_col)),
               by = c("Geneid" = sco_col)) %>%
     filter(!is.na(Orthogroup)) %>%
-    # Drop rows with NAs in sample columns
     filter(rowSums(is.na(across(all_of(sample_cols)))) == 0) %>%
-    select(Orthogroup, all_of(sample_cols))
+    dplyr::select(Orthogroup, all_of(sample_cols))
 }
 
+sco_counts <- list(
+  star_A       = subset_to_sco(counts_star_A,       sco, "axi_A",  axi_PG_sample_cols),
+  star_B1      = subset_to_sco(counts_star_B1,      sco, "axi_B1", axi_PG_sample_cols),
+  eagle_ngi_A  = subset_to_sco(counts_eagle_ngi_A,  sco, "axi_A",  axi_PG_sample_cols),
+  eagle_ngi_B1 = subset_to_sco(counts_eagle_ngi_B1, sco, "axi_B1", axi_PG_sample_cols),
+  eagle_vcf_A  = subset_to_sco(counts_eagle_vcf_A,  sco, "axi_A",  axi_PG_sample_cols),
+  eagle_vcf_B1 = subset_to_sco(counts_eagle_vcf_B1, sco, "axi_B1", axi_PG_sample_cols)
+)
 
-sco_counts_eagle_vcf_A  <- subset_to_sco(counts_eagle_vcf_A,  sco, "axi_A", axi_PG_sample_cols)
-sco_counts_eagle_vcf_B1 <- subset_to_sco(counts_eagle_vcf_B1, sco, "axi_B1", axi_PG_sample_cols)
-
-sco_counts_star_A  <- subset_to_sco(counts_star_A,  sco, "axi_A", axi_PG_sample_cols)
-sco_counts_star_B1 <- subset_to_sco(counts_star_B1, sco, "axi_B1", axi_PG_sample_cols)
+sapply(sco_counts, nrow)
 
 
-# Load common orthologs across AXG, AXP, AXI eagle-rc ngi
-common_ogs <- readRDS("deseq2_default_common_og_AvB/common_ogs.rds")
-cat("Common SCO orthogroups across all lineages:", length(common_ogs)) #8531
+## Common OGs and NRM filter ----
 
+# OGs present in all three methods
+common_ogs_trial <- Reduce(intersect, lapply(sco_counts, `[[`, "Orthogroup"))
+cat("OGs shared by all methods:", length(common_ogs_trial), "\n") #8531
 
-# Filter each to common orthogroups and sort consistently
+# Remove non-reciprocally monophyletic OGs
+common_ogs_trial <- common_ogs_trial[!common_ogs_trial %in% og_remove]
+cat("OGs after NRM filter:", length(common_ogs_trial), "\n") #7533
+
+# Restrict to the 6,528 OGs of the main analysis, if saved
+if (file.exists(MAIN_OGS_FILE)) {
+  main_ogs <- readRDS(MAIN_OGS_FILE)
+  common_ogs_trial <- main_ogs[main_ogs %in% common_ogs_trial]
+  cat("OGs also in main analysis:", length(common_ogs_trial), "\n")
+} else {
+  cat("MAIN_OGS_FILE not found, using all NRM-filtered OGs shared by the three methods\n")
+}
+
+saveRDS(common_ogs_trial, file.path(OUT_TRIAL, "common_ogs_trial.rds"))
+
+# Filter to common OGs in the same order
 filter_common <- function(df, ogs) {
   df %>% filter(Orthogroup %in% ogs) %>%
     arrange(match(Orthogroup, ogs))
 }
 
-sco_counts_eagle_vcf_A <- filter_common(sco_counts_eagle_vcf_A, common_ogs)
-sco_counts_eagle_vcf_B1 <- filter_common(sco_counts_eagle_vcf_B1, common_ogs)
-
-sco_counts_star_A <- filter_common(sco_counts_star_A, common_ogs)
-sco_counts_star_B1 <- filter_common(sco_counts_star_B1, common_ogs)
-
-dim(sco_counts_eagle_vcf_A)
-dim(sco_counts_eagle_vcf_B1)
-
-dim(sco_counts_star_A)
-dim(sco_counts_star_B1)
+sco_counts <- lapply(sco_counts, filter_common, ogs = common_ogs_trial)
+stopifnot(all(sapply(sco_counts, function(df) identical(df$Orthogroup, common_ogs_trial))))
 
 
-# Convert tibbles to integer matrices with Orthogroup as rownames
-make_count_matrix <- function(df) {
+## Count matrices split by tissue (MAIN section 8) ----
+
+make_count_matrix_sco <- function(df) {
   mat <- as.matrix(df[, -1])
   rownames(mat) <- df$Orthogroup
   mode(mat) <- "integer"
   mat
 }
 
-counts_eagle_vcf_A  <- make_count_matrix(sco_counts_eagle_vcf_A)
-counts_eagle_vcf_B1 <- make_count_matrix(sco_counts_eagle_vcf_B1)
-counts_star_A       <- make_count_matrix(sco_counts_star_A)
-counts_star_B1      <- make_count_matrix(sco_counts_star_B1)
+sco_mats <- lapply(sco_counts, make_count_matrix_sco)
 
-
-# Prepare count matrices
-prepare_counts <- function(counts_A, counts_B1, leg_pattern, ovary_pattern,
-                           col_data_legs, col_data_ovary) {
+prepare_tissue_mats <- function(A_mat, B_mat, A_hap, B_hap, legs_pat, ovary_pat) {
+  A_legs  <- A_mat[, grep(legs_pat,  colnames(A_mat))]
+  A_ovary <- A_mat[, grep(ovary_pat, colnames(A_mat))]
+  B_legs  <- B_mat[, grep(legs_pat,  colnames(B_mat))]
+  B_ovary <- B_mat[, grep(ovary_pat, colnames(B_mat))]
   
-  # Split by tissue
-  legs_A   <- counts_A[,  grep(leg_pattern,   colnames(counts_A))]
-  legs_B1  <- counts_B1[, grep(leg_pattern,   colnames(counts_B1))]
-  ovary_A  <- counts_A[,  grep(ovary_pattern, colnames(counts_A))]
-  ovary_B1 <- counts_B1[, grep(ovary_pattern, colnames(counts_B1))]
+  colnames(A_legs)  <- paste0(colnames(A_legs),  "_", A_hap)
+  colnames(A_ovary) <- paste0(colnames(A_ovary), "_", A_hap)
+  colnames(B_legs)  <- paste0(colnames(B_legs),  "_", B_hap)
+  colnames(B_ovary) <- paste0(colnames(B_ovary), "_", B_hap)
   
-  # Add haplotype suffixes
-  colnames(legs_A)   <- paste0(colnames(legs_A),   "_A")
-  colnames(legs_B1)  <- paste0(colnames(legs_B1),  "_B1")
-  colnames(ovary_A)  <- paste0(colnames(ovary_A),  "_A")
-  colnames(ovary_B1) <- paste0(colnames(ovary_B1), "_B1")
-  
-  # Combine and reorder to match col_data
-  legs_combined  <- cbind(legs_A,  legs_B1)[,  rownames(col_data_legs)]
-  ovary_combined <- cbind(ovary_A, ovary_B1)[, rownames(col_data_ovary)]
-  
-  # Verify
-  stopifnot(all(colnames(legs_combined)  == rownames(col_data_legs)))
-  stopifnot(all(colnames(ovary_combined) == rownames(col_data_ovary)))
-  cat("Legs matrix: ",  nrow(legs_combined),  "x", ncol(legs_combined),  "\n")
-  cat("Ovary matrix:", nrow(ovary_combined), "x", ncol(ovary_combined), "\n")
-  
-  list(legs = legs_combined, ovary = ovary_combined)
+  list(legs  = cbind(A_legs, B_legs),
+       ovary = cbind(A_ovary, B_ovary))
 }
 
-eagle_vcf_mats <- prepare_counts(
-  counts_eagle_vcf_A, counts_eagle_vcf_B1,
-  leg_pattern   = "^AXI-PG-L-",
-  ovary_pattern = "^AXI-PG-O-",
-  col_data_legs  = axi_PG_col_data_legs,
-  col_data_ovary = axi_PG_col_data_ovary
-)
-
-star_mats <- prepare_counts(
-  counts_star_A, counts_star_B1,
-  leg_pattern   = "^AXI-PG-L-",
-  ovary_pattern = "^AXI-PG-O-",
-  col_data_legs  = axi_PG_col_data_legs,
-  col_data_ovary = axi_PG_col_data_ovary
-)
+star_mats      <- prepare_tissue_mats(sco_mats$star_A,      sco_mats$star_B1,      "A", "B1", "AXI-PG-L", "AXI-PG-O")
+eagle_ngi_mats <- prepare_tissue_mats(sco_mats$eagle_ngi_A, sco_mats$eagle_ngi_B1, "A", "B1", "AXI-PG-L", "AXI-PG-O")
+eagle_vcf_mats <- prepare_tissue_mats(sco_mats$eagle_vcf_A, sco_mats$eagle_vcf_B1, "A", "B1", "AXI-PG-L", "AXI-PG-O")
 
 
-## Load AXI-PG colData ----------------------
+## Build colData (MAIN section 10) ----
 
-load("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_default/col_data_legs.RData")
-load("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_default/col_data_ovary.RData")
+make_col_data_tissue <- function(mat, hap_ref, hap_test) {
+  samples <- colnames(mat)
+  data.frame(
+    haplotype = factor(ifelse(str_detect(samples, paste0("_", hap_test, "$")),
+                              hap_test, hap_ref)),
+    sample_id = str_remove(samples, paste0("_(", hap_ref, "|", hap_test, ")$")),
+    row.names = samples
+  )
+}
+
+# Sample layout is identical across methods, so one colData per tissue
+axi_PG_col_data_legs  <- make_col_data_tissue(star_mats$legs,  "A", "B1")
+axi_PG_col_data_ovary <- make_col_data_tissue(star_mats$ovary, "A", "B1")
+
+stopifnot(identical(colnames(eagle_ngi_mats$legs),  rownames(axi_PG_col_data_legs)))
+stopifnot(identical(colnames(eagle_vcf_mats$legs),  rownames(axi_PG_col_data_legs)))
+stopifnot(identical(colnames(eagle_ngi_mats$ovary), rownames(axi_PG_col_data_ovary)))
+stopifnot(identical(colnames(eagle_vcf_mats$ovary), rownames(axi_PG_col_data_ovary)))
 
 
-## Run DESeq2 default - padj0.5, mincounts10 -----------------------------------
+## Run DESeq2 (MAIN section 11) ----
 
 run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
                                     design_formula, output_prefix = NULL,
-                                    output_dir = "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/eagleVCF_star_deseq2_default_common_og_AvB_padj/") {
+                                    output_dir = OUT_TRIAL) {
   
   dds <- DESeqDataSetFromMatrix(counts_matrix, col_data, design = as.formula(design_formula))
   dds$haplotype <- relevel(dds$haplotype, ref = hap_ref)
   
-  # Pre-filter: remove genes with total counts < 10 across all samples
-  keep <- rowSums(counts(dds)) >= 10
+  # Keep genes with >= 10 counts in at least smallestGroupSize samples
+  group_sizes <- table(col_data$haplotype)
+  smallestGroupSize <- min(group_sizes)
+  cat("Haplotype group sizes:", paste(names(group_sizes), group_sizes, collapse = ", "), "\n")
+  cat("smallestGroupSize used for filtering:", smallestGroupSize, "\n")
+  
+  keep <- rowSums(counts(dds) >= 10) >= smallestGroupSize
   cat("Genes before filter:", nrow(dds), "\n")
   dds <- dds[keep, ]
   cat("Genes after filter: ", nrow(dds), "\n")
   
   dds <- DESeq(dds)
   
-  # Extract size factors per sample and summarise by haplotype
+  # Size factors per sample and summary by haplotype
   sf <- sizeFactors(dds)
   sf_df <- data.frame(
     sample      = names(sf),
@@ -613,9 +631,6 @@ run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
   
   cat("\nSize factors by haplotype:\n")
   print(sf_summary)
-  cat("Ratio (", hap_test, "/", hap_ref, ") median SF:",
-      round(sf_summary$median_sf[sf_summary$haplotype == hap_test] /
-              sf_summary$median_sf[sf_summary$haplotype == hap_ref], 3), "\n\n")
   
   res <- results(dds, contrast = c("haplotype", hap_test, hap_ref), alpha = 0.05)
   
@@ -630,30 +645,23 @@ run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
   res_df$dominance[res_df$padj <= 0.05 & res_df$log2FoldChange > 0] <- paste0(hap_test, "_dominant")
   res_df$dominance[res_df$padj <= 0.05 & res_df$log2FoldChange < 0] <- paste0(hap_ref,  "_dominant")
   
-  total        <- nrow(res_df)
-  n_test_dom   <- sum(res_df$dominance == paste0(hap_test, "_dominant"), na.rm = TRUE)
-  n_ref_dom    <- sum(res_df$dominance == paste0(hap_ref,  "_dominant"), na.rm = TRUE)
-  n_sig        <- sum(res_df$padj <= 0.05, na.rm = TRUE)
-  pct_test_dom <- round(n_test_dom / total * 100, 2)
-  pct_ref_dom  <- round(n_ref_dom  / total * 100, 2)
-  pct_sig      <- round(n_sig      / total * 100, 2)
-  
-  cat("Total genes:", total, "\n")
-  cat("padj <= 0.05:", n_sig, "(", pct_sig, "%)\n")
-  cat(hap_test, "dominant:", n_test_dom, "(", pct_test_dom, "%)\n")
-  cat(hap_ref,  "dominant:", n_ref_dom,  "(", pct_ref_dom,  "%)\n")
+  total      <- nrow(res_df)
+  n_test_dom <- sum(res_df$dominance == paste0(hap_test, "_dominant"), na.rm = TRUE)
+  n_ref_dom  <- sum(res_df$dominance == paste0(hap_ref,  "_dominant"), na.rm = TRUE)
+  n_sig      <- sum(res_df$padj <= 0.05, na.rm = TRUE)
   print(table(res_df$dominance))
   
   dominance_summary <- data.frame(
     total             = total,
     n_sig             = n_sig,
-    pct_sig           = pct_sig,
+    pct_sig           = round(n_sig      / total * 100, 2),
+    smallestGroupSize = smallestGroupSize,
     haplotype_test    = hap_test,
     haplotype_ref     = hap_ref,
     n_test_dominant   = n_test_dom,
     n_ref_dominant    = n_ref_dom,
-    pct_test_dominant = pct_test_dom,
-    pct_ref_dominant  = pct_ref_dom
+    pct_test_dominant = round(n_test_dom / total * 100, 2),
+    pct_ref_dominant  = round(n_ref_dom  / total * 100, 2)
   )
   
   result <- list(dds = dds, res = res, res_df = res_df, bmab = bmab,
@@ -662,124 +670,124 @@ run_deseq2_default_padj <- function(counts_matrix, col_data, hap_ref, hap_test,
                  sf_summary        = sf_summary)
   
   if (!is.null(output_prefix)) {
-  dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
-  saveRDS(result, file.path(output_dir, paste0(output_prefix, "_full.rds")))
-  write.csv(res_df, file.path(output_dir, paste0(output_prefix, "_res_df.csv")), row.names = FALSE)
-  write.csv(dominance_summary, file.path(output_dir, paste0(output_prefix, "_dominance_summary.csv")), row.names = FALSE)
-  write.csv(sf_df, file.path(output_dir, paste0(output_prefix, "_size_factors.csv")), row.names = FALSE)
-  cat("Saved to", output_dir, "with prefix", output_prefix, "\n")
+    dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+    saveRDS(result, file.path(output_dir, paste0(output_prefix, "_full.rds")))
+    write.csv(res_df, file.path(output_dir, paste0(output_prefix, "_res_df.csv")), row.names = FALSE)
+    write.csv(dominance_summary, file.path(output_dir, paste0(output_prefix, "_dominance_summary.csv")), row.names = FALSE)
+    write.csv(sf_df, file.path(output_dir, paste0(output_prefix, "_size_factors.csv")), row.names = FALSE)
+    cat("Saved to", output_dir, "with prefix", output_prefix, "\n")
   }
-
-result
+  result
 }
 
+# Wrapper so each method runs with identical settings
+run_axi_PG <- function(mats, tissue, method) {
+  col_data <- if (tissue == "legs") axi_PG_col_data_legs else axi_PG_col_data_ovary
+  run_deseq2_default_padj(
+    counts_matrix  = mats[[tissue]],
+    col_data       = col_data,
+    hap_ref        = "B1", hap_test = "A",
+    design_formula = "~ sample_id + haplotype",
+    output_prefix  = paste0("axi_PG_", method, "_", tissue)
+  )
+}
 
-# DESeq2 with Eagle-VCF
-axi_PG_eagle_vcf_legs <- run_deseq2_default_padj(
-  counts_matrix  = eagle_vcf_mats$legs,
-  col_data       = axi_PG_col_data_legs,
-  hap_ref        = "B1", hap_test = "A",
-  design_formula = "~ haplotype",
-  output_prefix  = "axi_PG_eagle_vcf_legs"
+# STAR
+axi_PG_star_legs       <- run_axi_PG(star_mats,      "legs",  "star")
+axi_PG_star_ovary      <- run_axi_PG(star_mats,      "ovary", "star")
+
+# EAGLE-RC NGI
+axi_PG_eagle_ngi_legs  <- run_axi_PG(eagle_ngi_mats, "legs",  "eagle_ngi")
+axi_PG_eagle_ngi_ovary <- run_axi_PG(eagle_ngi_mats, "ovary", "eagle_ngi")
+
+# EAGLE-RC VCF
+axi_PG_eagle_vcf_legs  <- run_axi_PG(eagle_vcf_mats, "legs",  "eagle_vcf")
+axi_PG_eagle_vcf_ovary <- run_axi_PG(eagle_vcf_mats, "ovary", "eagle_vcf")
+
+
+## Summary across methods ----
+
+method_summary <- bind_rows(
+  star_legs        = axi_PG_star_legs$dominance_summary,
+  star_ovary       = axi_PG_star_ovary$dominance_summary,
+  eagle_ngi_legs   = axi_PG_eagle_ngi_legs$dominance_summary,
+  eagle_ngi_ovary  = axi_PG_eagle_ngi_ovary$dominance_summary,
+  eagle_vcf_legs   = axi_PG_eagle_vcf_legs$dominance_summary,
+  eagle_vcf_ovary  = axi_PG_eagle_vcf_ovary$dominance_summary,
+  .id = "method_tissue"
 )
 
-axi_PG_eagle_vcf_ovary <- run_deseq2_default_padj(
-  counts_matrix  = eagle_vcf_mats$ovary,
-  col_data       = axi_PG_col_data_ovary,
-  hap_ref        = "B1", hap_test = "A",
-  design_formula = "~ haplotype",
-  output_prefix  = "axi_PG_eagle_vcf_ovary"
-)
-
-# DESeq2 with STAR
-axi_PG_star_legs <- run_deseq2_default_padj(
-  counts_matrix  = star_mats$legs,
-  col_data       = axi_PG_col_data_legs,
-  hap_ref        = "B1", hap_test = "A",
-  design_formula = "~ haplotype",
-  output_prefix  = "axi_PG_star_legs"
-)
-
-axi_PG_star_ovary <- run_deseq2_default_padj(
-  counts_matrix  = star_mats$ovary,
-  col_data       = axi_PG_col_data_ovary,
-  hap_ref        = "B1", hap_test = "A",
-  design_formula = "~ haplotype",
-  output_prefix  = "axi_PG_star_ovary"
-)
-
-# Load DESeq2 object with Eagle VCF
-axi_PG_eagle_ngi_legs  <- readRDS(file.path("deseq2_default_common_og_AvB_padj/", "axi_PG_legs_full.rds"))
-axi_PG_eagle_ngi_ovary  <- readRDS(file.path("deseq2_default_common_og_AvB_padj/", "axi_PG_ovary_full.rds"))
+print(method_summary)
+write.csv(method_summary, file.path(OUT_TRIAL, "axi_PG_mapping_methods_dominance_summary.csv"), row.names = FALSE)
 
 
-
-# Run volcano plot
-# Volcano plot
-plot_volcano_padj <- function(deseq2_obj, name) {
+# Volcano plot ----
+plot_volcano_padj <- function(deseq2_obj, title) {
   
-  hap_test <- deseq2_obj$dominance_summary$haplotype_test
-  hap_ref  <- deseq2_obj$dominance_summary$haplotype_ref
+  hap_test <- deseq2_obj$dominance_summary$haplotype_test   # e.g. "A"
+  hap_ref  <- deseq2_obj$dominance_summary$haplotype_ref    # e.g. "B1"
   
   df <- deseq2_obj$res_df %>%
     filter(!is.na(padj), !is.na(log2FoldChange)) %>%
-    mutate(neg_log10_padj = -log10(padj))  # removed pmin cap
+    mutate(
+      neg_log10_padj = -log10(padj),
+      bias = case_when(
+        dominance == paste0(hap_test, "_dominant") ~ "A-biased",
+        dominance == paste0(hap_ref,  "_dominant") ~ "B-biased",
+        TRUE                                       ~ "Unbiased"
+      ),
+      bias = factor(bias, levels = c("Unbiased", "A-biased", "B-biased"))
+    )
   
-  colours <- setNames(
-    c("grey75", "#4A7BB7", "#D76C6C"),
-    c("Nondominant", paste0(hap_test, "_dominant"), paste0(hap_ref, "_dominant"))
-  )
+  n_A   <- sum(df$bias == "A-biased")
+  n_B   <- sum(df$bias == "B-biased")
+  n_unb <- sum(df$bias == "Unbiased")
   
-  n_test <- sum(df$dominance == paste0(hap_test, "_dominant"))
-  n_ref  <- sum(df$dominance == paste0(hap_ref,  "_dominant"))
-  n_non  <- sum(df$dominance == "Nondominant")
+  bias_colours <- c("Unbiased" = "grey75", "A-biased" = "#4A7BB7", "B-biased" = "#D76C6C")
   
-  ggplot(df, aes(x = log2FoldChange, y = neg_log10_padj, colour = dominance)) +
-    geom_point(data = . %>% filter(dominance == "Nondominant"),
-               size = 0.4, alpha = 0.3) +
-    geom_point(data = . %>% filter(dominance != "Nondominant"),
-               size = 1.2, alpha = 0.8) +
-    scale_colour_manual(values = colours) +
-    geom_vline(xintercept = 0,            linetype = "solid",  linewidth = 0.4) +
+  y_top <- max(df$neg_log10_padj, na.rm = TRUE) * 0.95
+  
+  ggplot(df, aes(x = log2FoldChange, y = neg_log10_padj, colour = bias)) +
+    geom_point(data = . %>% filter(bias == "Unbiased"), size = 0.4, alpha = 0.3) +
+    geom_point(data = . %>% filter(bias != "Unbiased"), size = 1.2, alpha = 0.8) +
+    scale_colour_manual(values = bias_colours) +
+    geom_vline(xintercept = 0,            linewidth = 0.4) +
     geom_hline(yintercept = -log10(0.05), linetype = "dashed", linewidth = 0.4) +
-    annotate("text", x =  max(df$log2FoldChange) * 0.7,
-             y = max(df$neg_log10_padj, na.rm = TRUE) * 0.95,
-             label  = paste0(hap_test, "-dom\nn = ", n_test),
+    annotate("text", x = max(df$log2FoldChange) * 0.7, y = y_top,
+             label = paste0("A-biased\nn = ", n_A),
              colour = "#4A7BB7", size = 3, hjust = 0) +
-    annotate("text", x =  min(df$log2FoldChange) * 0.7,
-             y = max(df$neg_log10_padj, na.rm = TRUE) * 0.95,
-             label  = paste0(hap_ref, "-dom\nn = ", n_ref),
+    annotate("text", x = min(df$log2FoldChange) * 0.7, y = y_top,
+             label = paste0("B-biased\nn = ", n_B),
              colour = "#D76C6C", size = 3, hjust = 1) +
-    labs(title    = gsub("_deseq2_", " ", name),
-         subtitle = paste0("total = ", nrow(df),
-                           " | sig (padj0.05) = ", n_test + n_ref,
-                           " | nondominant = ", n_non),
-         x        = paste0("log2FC (", hap_test, " / ", hap_ref, ")"),
-         y        = "-log10(padj)",
+    labs(title    = title,
+         subtitle = paste0("Orthologs tested = ", nrow(df),
+                           " | biased (Padj < 0.05) = ", n_A + n_B,
+                           " | unbiased = ", n_unb),
+         x        = "log2FC (A / B)",
+         y        = expression(-log[10](P[adj])),
          colour   = NULL) +
     theme_classic(base_size = 11) +
     theme(legend.position = "none",
           plot.subtitle   = element_text(size = 8))
 }
 
-p_eagle_vcf_legs  <- plot_volcano_padj(axi_PG_eagle_vcf_legs,  "axi_PG_eagle_vcf_legs")
-p_eagle_vcf_ovary <- plot_volcano_padj(axi_PG_eagle_vcf_ovary, "axi_PG_eagle_vcf_ovary")
-p_star_legs       <- plot_volcano_padj(axi_PG_star_legs,        "axi_PG_star_legs")
-p_star_ovary      <- plot_volcano_padj(axi_PG_star_ovary,       "axi_PG_star_ovary")
-p_eagle_ngi_legs  <- plot_volcano_padj(axi_PG_eagle_ngi_legs,  "axi_PG_eagle_ngi_legs")
-p_eagle_ngi_ovary <- plot_volcano_padj(axi_PG_eagle_ngi_ovary, "axi_PG_eagle_ngi_ovary")
-
+p_star_legs       <- plot_volcano_padj(axi_PG_star_legs,       "STAR, legs")
+p_star_ovary      <- plot_volcano_padj(axi_PG_star_ovary,      "STAR, ovary")
+p_eagle_ngi_legs  <- plot_volcano_padj(axi_PG_eagle_ngi_legs,  "EAGLE-RC NGI, legs")
+p_eagle_ngi_ovary <- plot_volcano_padj(axi_PG_eagle_ngi_ovary, "EAGLE-RC NGI, ovary")
+p_eagle_vcf_legs  <- plot_volcano_padj(axi_PG_eagle_vcf_legs,  "EAGLE-RC VCF, legs")
+p_eagle_vcf_ovary <- plot_volcano_padj(axi_PG_eagle_vcf_ovary, "EAGLE-RC VCF, ovary")
 
 
 (p_star_legs  | p_star_ovary) /
-(p_eagle_ngi_legs | p_eagle_ngi_ovary) /
+  (p_eagle_ngi_legs | p_eagle_ngi_ovary) /
   (p_eagle_vcf_legs | p_eagle_vcf_ovary) +
   plot_annotation(
     title   = "AXI-PG mapping trials",
     theme = theme(plot.title = element_text(size = 13, face = "bold")
-  ))
+    ))
 
-ggsave("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/eagleVCF_star_deseq2_default_common_og_AvB_padj/axi_PG_volcano_2x2.pdf", width = 12, height = 15)
+ggsave(file.path(OUT_TRIAL, "axi_PG_volcano_3x2.pdf"), width = 12, height = 15)
 
 
 
@@ -842,7 +850,7 @@ upset_df_B1 <- make_upset_df(upset_B1)
 
 
 # Plot
-pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/acanthoxyla_expr/3_upset_plots/padj0.5/upset_HEB_by_dominant_MappingMethods__padj0.5_min10counts.pdf", 
+pdf(file.path(OUT_TRIAL, "upset_HEB_by_dominant_MappingMethods_padj0.05_min10counts.pdf"), 
     width = 14, height = 8)
 
 upset(upset_df_A,
@@ -878,17 +886,44 @@ dev.off()
 
 # Dispersion between mapping methods --------------------------------------
 
+plot_dispersion_all <- function() {
+  par(mfrow = c(2, 3))
+  
+  # Top row: legs
+  plotDispEsts(axi_PG_star_legs$dds,       main = "STAR legs")
+  plotDispEsts(axi_PG_eagle_ngi_legs$dds,  main = "EAGLE-RC NGI legs")
+  plotDispEsts(axi_PG_eagle_vcf_legs$dds,  main = "EAGLE-RC VCF legs")
+  
+  # Bottom row: ovary
+  plotDispEsts(axi_PG_star_ovary$dds,      main = "STAR ovary")
+  plotDispEsts(axi_PG_eagle_ngi_ovary$dds, main = "EAGLE-RC NGI ovary")
+  plotDispEsts(axi_PG_eagle_vcf_ovary$dds, main = "EAGLE-RC VCF ovary")
+  
+  par(mfrow = c(1, 1))
+}
 
-par(mfrow = c(1, 3))
-plotDispEsts(axi_PG_eagle_vcf_legs$dds, main = "Eagle-VCF legs")
-plotDispEsts(axi_PG_eagle_ngi_legs$dds, main = "Eagle-NGI legs")
-plotDispEsts(axi_PG_star_legs$dds, main = "STAR legs")
+# View
+plot_dispersion_all()
 
-par(mfrow = c(1, 1))
-
+# Save
+pdf(file.path(OUT_TRIAL, "axi_PG_dispersion_3methods.pdf"), width = 15, height = 9)
+plot_dispersion_all()
+dev.off()
 
 
 # R-squared plots ---------------------------------------------------------
+
+# Scatter of log2FC between two methods with R2 and 1:1 line
+plot_r2 <- function(df, x_col, y_col, xlab, ylab, main) {
+  fit <- lm(df[[y_col]] ~ df[[x_col]])
+  r2  <- summary(fit)$r.squared
+  plot(df[[x_col]], df[[y_col]],
+       pch = 16, cex = 0.4, col = adjustcolor("grey30", 0.4),
+       xlab = xlab, ylab = ylab, main = main)
+  abline(0, 1, lty = 2, col = "grey60")
+  abline(fit, col = "#D76C6C")
+  legend("topleft", bty = "n", legend = bquote(R^2 == .(round(r2, 3))))
+}
 
 # Keep all dominant genes
 get_lfc_all <- function(obj, method) {
@@ -923,10 +958,8 @@ lfc_ovary_dom <- lfc_ovary[
     lfc_ovary$dom_star      != "Nondominant" |
     lfc_ovary$dom_eagle_ngi != "Nondominant", ]
 
-cat("Dominant in any method — legs: ",  nrow(lfc_legs_dom),  "\n") #1233
-cat("Dominant in any method — ovary:", nrow(lfc_ovary_dom), "\n") #1528
-
-
+cat("Dominant in any method — legs: ",  nrow(lfc_legs_dom),  "\n") #985
+cat("Dominant in any method — ovary:", nrow(lfc_ovary_dom), "\n") #1321
 
 par(mfrow = c(2, 3))
 plot_r2(lfc_legs_dom,  "lfc_eagle_vcf", "lfc_star",
@@ -947,7 +980,7 @@ par(mfrow = c(1, 1))
 
 
 # Save
-pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/eagleVCF_star_deseq2_default_common_og_AvB_padj/axi_PG_method_r2_dominant.pdf", 
+pdf(file.path(OUT_TRIAL, "axi_PG_method_r2.pdf"), 
     width = 14, height = 10)
 par(mfrow = c(2, 3))
 plot_r2(lfc_legs,  "lfc_eagle_vcf", "lfc_star",      "Eagle-VCF log2FC", "STAR log2FC",      "Legs: Eagle-VCF vs STAR")
@@ -960,10 +993,70 @@ par(mfrow = c(1, 1))
 dev.off()
 
 
+# MA plot ----
+plot_ma_padj <- function(deseq2_obj, title) {
+  
+  hap_test <- deseq2_obj$dominance_summary$haplotype_test
+  hap_ref  <- deseq2_obj$dominance_summary$haplotype_ref
+  
+  df <- deseq2_obj$res_df %>%
+    filter(!is.na(padj), !is.na(log2FoldChange), baseMean > 0) %>%
+    mutate(
+      bias = case_when(
+        dominance == paste0(hap_test, "_dominant") ~ "A-biased",
+        dominance == paste0(hap_ref,  "_dominant") ~ "B-biased",
+        TRUE                                       ~ "Unbiased"
+      ),
+      bias = factor(bias, levels = c("Unbiased", "A-biased", "B-biased"))
+    )
+  
+  n_A   <- sum(df$bias == "A-biased")
+  n_B   <- sum(df$bias == "B-biased")
+  n_unb <- sum(df$bias == "Unbiased")
+  
+  bias_colours <- c("Unbiased" = "grey75", "A-biased" = "#4A7BB7", "B-biased" = "#D76C6C")
+  
+  ggplot(df, aes(x = baseMean, y = log2FoldChange, colour = bias)) +
+    geom_point(data = . %>% filter(bias == "Unbiased"), size = 0.4, alpha = 0.3) +
+    geom_point(data = . %>% filter(bias != "Unbiased"), size = 1.2, alpha = 0.8) +
+    scale_colour_manual(values = bias_colours) +
+    scale_x_log10() +
+    geom_hline(yintercept = 0, linewidth = 0.4) +
+    annotate("text", x = max(df$baseMean), y = max(df$log2FoldChange) * 0.9,
+             label = paste0("A-biased\nn = ", n_A),
+             colour = "#4A7BB7", size = 3, hjust = 1) +
+    annotate("text", x = max(df$baseMean), y = min(df$log2FoldChange) * 0.9,
+             label = paste0("B-biased\nn = ", n_B),
+             colour = "#D76C6C", size = 3, hjust = 1) +
+    labs(title    = title,
+         subtitle = paste0("Orthologs tested = ", nrow(df),
+                           " | biased (Padj < 0.05) = ", n_A + n_B,
+                           " | unbiased = ", n_unb),
+         x        = "Mean normalised count (log10)",
+         y        = "log2FC (A / B)",
+         colour   = NULL) +
+    theme_classic(base_size = 11) +
+    theme(legend.position = "none",
+          plot.subtitle   = element_text(size = 8))
+}
 
+ma_star_legs       <- plot_ma_padj(axi_PG_star_legs,       "STAR, legs")
+ma_star_ovary      <- plot_ma_padj(axi_PG_star_ovary,      "STAR, ovary")
+ma_eagle_ngi_legs  <- plot_ma_padj(axi_PG_eagle_ngi_legs,  "EAGLE-RC NGI, legs")
+ma_eagle_ngi_ovary <- plot_ma_padj(axi_PG_eagle_ngi_ovary, "EAGLE-RC NGI, ovary")
+ma_eagle_vcf_legs  <- plot_ma_padj(axi_PG_eagle_vcf_legs,  "EAGLE-RC VCF, legs")
+ma_eagle_vcf_ovary <- plot_ma_padj(axi_PG_eagle_vcf_ovary, "EAGLE-RC VCF, ovary")
 
+## Save ----
+p_ma_all <- (ma_star_legs      | ma_star_ovary) /
+  (ma_eagle_ngi_legs | ma_eagle_ngi_ovary) /
+  (ma_eagle_vcf_legs | ma_eagle_vcf_ovary) +
+  plot_annotation(title = "AXI-PG mapping trials, MA plots",
+                  theme = theme(plot.title = element_text(size = 13, face = "bold")))
 
+p_ma_all
 
+ggsave(file.path(OUT_TRIAL, "axi_PG_MA_3x2.pdf"), p_ma_all, width = 12, height = 15)
 
 
 

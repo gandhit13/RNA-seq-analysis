@@ -130,10 +130,16 @@ heb %>% dplyr::count(OG) %>% dplyr::count(n) ## majority are in 1-4 pop x tissue
 heb %>% dplyr::count(Population)
 
 # axi_WB has higher baseMean overall
-heb %>% group_by(Population) %>% summarise(median_baseMean = median(baseMean), n = n())
+heb %>% group_by(Population) %>% 
+  summarise(median_baseMean = median(baseMean), n = n())
 
-ggplot(heb, aes(x = Population, y = log10(baseMean))) +
+ggplot(heb, aes(x = Population, y = log2(baseMean))) +
   geom_boxplot() +
+  theme_bw()
+
+ggplot(heb, aes(x = log2(baseMean))) +
+  geom_histogram(bins = 60) +
+  facet_wrap(~ Population) +
   theme_bw()
 
 ggplot(heb, aes(x = HEB_mag)) +
@@ -1741,6 +1747,31 @@ fig_tn93_20 <- ggplot() +
   theme_bw(base_size = 12)
 fig_tn93_20
 ggsave("model_20/predicted_HEB_vs_tn93.png", fig_tn93_20, width = 7, height = 5, dpi = 300)
+
+
+# m_glmm_21 ---------------------------------------------------------------------
+# all genes, full 3-way Population x Tissue x direction interaction
+
+dir.create("model_21", recursive = TRUE, showWarnings = FALSE)
+head(heb_all)
+
+# Model
+m_glmm_21 <- glmmTMB(all_genes_HEB_mag ~ Population * Tissue * direction + log2(baseMean) + (1 | OG),
+                     data = heb_all, family = Gamma(link = "log"),
+                     dispformula = ~Population*Tissue)
+
+summary(m_glmm_21)
+Anova(m_glmm_21)
+AIC(m_glmm_21)
+BIC(m_glmm_21)
+
+# Model diagnostics
+check_collinearity(m_glmm_21)
+pdf("model_21/diagnostics_m_glmm_21.pdf", width = 10, height = 15)
+check_model(m_glmm_21)
+dev.off()
+
+
 
 
 

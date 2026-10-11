@@ -225,7 +225,7 @@ axi_PG_mats <- prepare_tissue_mats(axi_PG_A_sco_mat,  axi_PG_B1_sco_mat,
 
 
 
-# 9. Remove outlier samples -----------------------------------------------
+# 9. DISCONTINUED Remove outlier samples -----------------------------------------------
 # Flag anything with size factor < 0.4 or > 3.0 as suspect
 ##sample size_factor haplotype lineage tissue
 ##AXP-WB-L-1_B   AXP-WB-L-1_B   0.3352928         B  AXP_WB   legs
@@ -477,6 +477,9 @@ saveRDS(axi_PG_vcf_legs,  file.path(OUT_DESEQ2, "axi_PG_vcf_legs_full.rds"))
 saveRDS(axi_PG_vcf_ovary, file.path(OUT_DESEQ2, "axi_PG_vcf_ovary_full.rds"))
 
 
+
+
+
 # 12. Volcano plots -------------------------------------------------------
 
 plot_volcano_padj <- function(deseq2_obj, name) {
@@ -632,7 +635,96 @@ plot_upset(B_mat, sets_label = "B-dominant orthologs")
 dev.off()
 
 
-# 14. PCA of HEB signal (all 5 pops) ---------------------------------------------------
+# 14. Test for balanced HEB (A vs B) -------------------------------------
+# Null hypothesis: among HEB genes, A-biased and B-biased occur 1:1.
+# Non-significant result = balanced HEB (no preferred subgenome).
+
+## Collect DESeq2 results
+
+res_list <- list(
+  AXG_legs     = axg_vcf_legs$res_df,
+  AXG_ovary    = axg_vcf_ovary$res_df,
+  AXP_WB_legs  = axp_WB_vcf_legs$res_df,
+  AXP_WB_ovary = axp_WB_vcf_ovary$res_df,
+  AXI_WB_legs  = axi_WB_vcf_legs$res_df,
+  AXI_WB_ovary = axi_WB_vcf_ovary$res_df,
+  AXI_PG_legs  = axi_PG_vcf_legs$res_df,
+  AXI_PG_ovary = axi_PG_vcf_ovary$res_df
+)
+
+## Count A- and B-biased orthologs per population x tissue
+
+heb_counts <- imap_dfr(res_list, function(df, nm) {
+  d <- standardise_dominance(df)
+  tibble(
+    group    = nm,
+    n_tested = nrow(d),
+    n_A      = sum(d$dominance == "A_dominant"),
+    n_B      = sum(d$dominance == "B_dominant")
+  )
+}) %>%
+  mutate(
+    Population = str_remove(group, "_legs$|_ovary$"),
+    Tissue     = if_else(str_detect(group, "_legs$"), "Legs", "Ovary"),
+    n_HEB      = n_A + n_B
+  )
+
+heb_counts
+
+# Chi-square test for balanced HEB (A vs B)
+
+heb_counts$Chisq <- sapply(1:nrow(heb_counts), function(i) chisq.test(c(heb_counts$n_A[i], heb_counts$n_B[i]))$statistic)
+heb_counts$P     <- sapply(1:nrow(heb_counts), function(i) chisq.test(c(heb_counts$n_A[i], heb_counts$n_B[i]))$p.value)
+
+## BH correction for 8 tests 
+heb_counts$P_BH <- p.adjust(heb_counts$P, method = "BH")
+
+heb_counts
+
+## Save
+
+write.csv(heb_counts,
+          file.path(OUT_DESEQ2, "HEB_chisq_AvsB.csv"),
+          row.names = FALSE)
+
+
+# Chi-square test for ploidy effect on HEB 
+
+heb_counts$n_unbiased <- heb_counts$n_tested - heb_counts$n_HEB
+
+## AXI_PG (2n) vs each triploid, per tissue
+ploidy_test <- expand.grid(Triploid = c("AXG", "AXP_WB", "AXI_WB"),
+                           Tissue   = c("Legs", "Ovary"),
+                           stringsAsFactors = FALSE)
+
+for (i in 1:nrow(ploidy_test)) {
+  pg  <- heb_counts[heb_counts$Population == "AXI_PG" & heb_counts$Tissue == ploidy_test$Tissue[i], ]
+  tri <- heb_counts[heb_counts$Population == ploidy_test$Triploid[i] & heb_counts$Tissue == ploidy_test$Tissue[i], ]
+  
+  tab  <- rbind(c(pg$n_HEB,  pg$n_unbiased),
+                c(tri$n_HEB, tri$n_unbiased))
+  test <- chisq.test(tab)
+  
+  ploidy_test$pct_HEB_2n[i] <- round(100 * pg$n_HEB  / pg$n_tested,  1)
+  ploidy_test$pct_HEB_3n[i] <- round(100 * tri$n_HEB / tri$n_tested, 1)
+  ploidy_test$Chisq[i]      <- round(test$statistic, 1)
+  ploidy_test$P[i]          <- test$p.value
+}
+
+## BH correction for 6 tests 
+ploidy_test$P_BH <- p.adjust(ploidy_test$P, method = "BH")
+
+ploidy_test
+
+## Save ----
+write.csv(ploidy_test,
+          file.path(OUT_DESEQ2, "HEB_chisq_ploidy.csv"),
+          row.names = FALSE)
+
+
+
+
+# DISCONTINUED -- 14. PCA of HEB signal (all 5 pops) ---------------------------------------------------
 
 # 1. Function to transform count data per replicate for PCA
 get_vst_log2fc_matrix <- function(dds_obj, hap_ref, hap_test, lineage_label) {
@@ -2031,7 +2123,6 @@ for (dir_label in names(dirs_to_annotate)) {
 
 # Tracks: gene density, repeat density, telomere density (TTAGG)
 # Note: need to load sco, standardise_dominance(), deseq2 results objects, cleaned counts df
-
 SIZES_DIR  <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/chr/"
 GENE_DIR   <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/gene_density/"
 REPEAT_DIR <- "/nesi/nobackup/ga02470/acanthoxyla/GENOMES/softmasked_corrected_July2026/tracks/repeat_density"

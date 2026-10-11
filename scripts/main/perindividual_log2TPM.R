@@ -124,6 +124,7 @@ common_ogs_vcf <- Reduce(intersect, list(
 cat("Common SCO orthogroups AXG + AXP_WB + AXI:", length(common_ogs_vcf), "\n") #7526
 
 
+
 ## 2.6. Filter OGs flagged as non-monophyletic in gene trees -----------------------
 
 og_remove <- readLines("/nesi/nobackup/ga02470/gene_trees/rephasing_HEB_OGgenes/OGs_to_remove_from_DESeq2.txt")
@@ -132,7 +133,7 @@ og_remove <- og_remove[og_remove != ""]  # drop any blank lines
 length(og_remove)
 # 998
 
-cat("OGs before phylo filter:", length(common_ogs_vcf), "\n")
+cat("OGs before phylo filter:", length(common_ogs_vcf), "\n") #7,526
 common_ogs_vcf <- common_ogs_vcf[!common_ogs_vcf %in% og_remove]
 cat("OGs after phylo filter: ", length(common_ogs_vcf), "\n") #6,528
 
@@ -156,6 +157,8 @@ all(axg_A1_sco$Orthogroup    == axg_B_sco$Orthogroup)
 all(axp_A1_WB_sco$Orthogroup == axp_B_WB_sco$Orthogroup)
 all(axi_WB_A_sco$Orthogroup  == axi_WB_B1_sco$Orthogroup)
 all(axi_PG_A_sco$Orthogroup  == axi_PG_B1_sco$Orthogroup)
+
+# all df have the same 6,528 OGs now
 
 
 ## 2.7. Split by tissue, add haplotype suffixes ---------------------------------
@@ -241,7 +244,7 @@ load_deseq2_results <- function(lineage, prefix, tissue) {
   
   # extract specific columns from the DESeq2 results df
   read_csv(path, show_col_types = FALSE) %>%
-    rename(OG = 1) %>%
+    dplyr::rename(OG = 1) %>%
     select(OG, log2FoldChange, padj, dominance, baseMean, lfcSE) %>%
     mutate(Lineage = lineage, Population = prefix, Tissue = tissue)
 }
@@ -255,7 +258,7 @@ heb_raw <- populations %>%
 head(heb_raw)
 dim(heb_raw) #37,265
 table(heb_raw$Population, heb_raw$Tissue)
-
+# shows the table of legs and ovary OGs per population x tissue comparison
 
 
 # 4. TPM sample -----------------------------------------------
@@ -298,7 +301,9 @@ axi_WB_B1_tpm_sco <- subset_to_sco(axi_WB_B1_tpm, sco, "axi_B1",   axi_WB_sample
 axi_PG_A_tpm_sco  <- subset_to_sco(axi_PG_A_tpm,  sco, "axi_A",    axi_PG_sample_cols)
 axi_PG_B1_tpm_sco <- subset_to_sco(axi_PG_B1_tpm, sco, "axi_B1",   axi_PG_sample_cols)
 
+
 ## 4.3 Filter to common_ogs_vcf ----
+# this subsets to the 6,528 OGs used for the DESeq2 comparison
 
 axg_A1_tpm_sco    <- filter_common(axg_A1_tpm_sco,    common_ogs_vcf)
 axg_B_tpm_sco     <- filter_common(axg_B_tpm_sco,     common_ogs_vcf)
@@ -325,8 +330,10 @@ axi_WB_B1_tpm_mat <- make_matrix_sco_numeric(axi_WB_B1_tpm_sco)
 axi_PG_A_tpm_mat  <- make_matrix_sco_numeric(axi_PG_A_tpm_sco)
 axi_PG_B1_tpm_mat <- make_matrix_sco_numeric(axi_PG_B1_tpm_sco)
 
+# all have 6,528 OGs from the DESeq2 results
 
-## 4.4 Combine A+B per tissue -----------
+
+## 4.4 Combine A+B per tissue into one df -----------
 axg_tpm_mats    <- prepare_tissue_mats(axg_A1_tpm_mat,    axg_B_tpm_mat,
                                        "A1", "B",  "AXG.AB.L", "AXG.AB.O")
 axp_WB_tpm_mats <- prepare_tissue_mats(axp_A1_tpm_mat,    axp_B_tpm_mat,
@@ -335,6 +342,10 @@ axi_WB_tpm_mats <- prepare_tissue_mats(axi_WB_A_tpm_mat,  axi_WB_B1_tpm_mat,
                                        "A",  "B1", "AXI.WB.L", "AXI.WB.O")
 axi_PG_tpm_mats <- prepare_tissue_mats(axi_PG_A_tpm_mat,  axi_PG_B1_tpm_mat,
                                        "A",  "B1", "AXI.PG.L", "AXI.PG.O")
+
+head(axg_tpm_mats$legs)
+head(axg_tpm_mats$ovary)
+
 
 # 4.5 Per-gene TPM scatter, A vs B, per sample ---------------------------
 
@@ -375,7 +386,15 @@ gene_scatter_df <- bind_rows(
 
 colnames(gene_scatter_df)
 
-# 5. Distribution of raw read counts  -----------------------
+
+
+# SUBGENOME EXPRESSION COMPARISON ----------------------------------------------------
+
+
+# Testing whether A and B subgenomes look comparable or is one of them systematically under-measured
+# because of uneven read assignment or annotations:
+
+# 5. Distribution of raw read counts between A and B subgenomes  -----------------------
 
 ## Build long df: per-gene total counts, tagged by haplotype/pop/tissue
 summarise_hap_counts <- function(mat, hap_suffix) {
@@ -420,6 +439,12 @@ ggplot(heb_counts_long, aes(x = log10(total_count + 1), color = Haplotype)) +
        title = "Gene count distribution: A vs B subgenome") +
   theme_bw()
 
+# OBSERVATION: A shows ~2x reads than B in AXG and AXP
+# But AXI_PG and AXI_WB show the same gene count distibution in A and B haps
+
+
+
+# What about per individual A vs B subgenome expression? --->
 
 ## Plot: log10 density curves, one line per sample, colored by haplotype 
 long_from_mat <- function(mat, hap_suffix, pop_name, tissue_name) {
@@ -470,7 +495,7 @@ p_axi_pg <- plot_pop_density(heb_counts_long_persample, "AXI_PG")
 
 p_axg
 p_axp_wb
-p_axi_wb
+p_axi_wb # shows AXI-WB-O-2 as having 2x B than A expression, others show A=B
 p_axi_pg
 
 
@@ -485,6 +510,8 @@ dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
 
 
 # 6. Distribution of raw read count (count > 10) -----------------------
+# Same thing as above but removing the lowly expressed genes
+
 
 ## Build per-gene raw count wide df (A vs B) 
 
@@ -494,7 +521,7 @@ gene_scatter_counts_df <- bind_rows(
   build_gene_scatter_df(axi_WB_mats, "AXI_WB", "A",  "B1"),
   build_gene_scatter_df(axi_PG_mats, "AXI_PG", "A",  "B1")
 ) %>%
-  rename(count_A = tpm_A, count_B = tpm_B)
+  dplyr::rename(count_A = tpm_A, count_B = tpm_B)
 
 ## Filter to genes with count > 10 in either A or B 
 
@@ -529,9 +556,9 @@ p_axg_counts10    <- plot_hist_counts10(counts10_hist_long, "AXG")
 p_axp_wb_counts10 <- plot_hist_counts10(counts10_hist_long, "AXP_WB")
 p_axi_wb_counts10 <- plot_hist_counts10(counts10_hist_long, "AXI_WB")
 p_axi_pg_counts10 <- plot_hist_counts10(counts10_hist_long, "AXI_PG")
+# shows the same as previous section
 
 ## Save
-
 outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
 
 # ggsave(file.path(outdir, "rawcount_gt10_hist_AXG.png"),    p_axg_counts10,    width = 10, height = 6, dpi = 300)
@@ -540,41 +567,9 @@ outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/co
 # ggsave(file.path(outdir, "rawcount_gt10_hist_AXI_PG.png"), p_axi_pg_counts10, width = 10, height = 6, dpi = 300)
 
 
-# 7. Gene density vs log2FC from DESeq2 ----------------------------------
 
-## all genes 
-
-ggplot(heb_raw, aes(x = log2FoldChange)) +
-  geom_density(fill = "steelblue", alpha = 0.5) +
-  geom_vline(xintercept = 0, color = "red", linetype = "dashed") +
-  facet_grid(Tissue ~ Population) +
-  labs(x = expression(log[2]("FC, A vs B")),
-       y = "Density of genes",
-       title = "DESeq2 log2FC distribution, all tested genes") +
-  theme_bw()
-
-## genes with log2FC>1 
-
-heb_raw %>%
-  filter(abs(log2FoldChange) > 1) %>%
-  ggplot(aes(x = log2FoldChange)) +
-  geom_density(fill = "steelblue", alpha = 0.5) +
-  geom_vline(xintercept = 0, color = "red", linetype = "dashed") +
-  facet_grid(Tissue ~ Population) +
-  labs(x = expression(log[2]("FC, A vs B")),
-       y = "Density of genes",
-       title = "DESeq2 log2FC distribution, |log2FC| > 1") +
-  theme_bw()
-
-
-## Save 
-
-outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
-
-# ggsave(file.path(outdir, "log2FC_density_allgenes.png"), width = 10, height = 6, dpi = 300)
-
-
-# 8. Gene density vs log2TPM ------------------
+# 7. Gene density vs log2TPM ------------------
+# same as #5 but with TPM normalisation
 
 heb_tpm_long_persample <- bind_rows(
   build_pop_tissue_long(axg_tpm_mats,    "AXG",    "A1", "B"),
@@ -582,7 +577,7 @@ heb_tpm_long_persample <- bind_rows(
   build_pop_tissue_long(axi_WB_tpm_mats, "AXI_WB", "A",  "B1"),
   build_pop_tissue_long(axi_PG_tpm_mats, "AXI_PG", "A",  "B1")
 ) %>%
-  rename(tpm = count)
+  dplyr::rename(tpm = count)
 
 plot_pop_density_tpm <- function(df, pop_name) {
   df %>%
@@ -604,7 +599,7 @@ p_axi_pg_tpm <- plot_pop_density_tpm(heb_tpm_long_persample, "AXI_PG")
 
 
 
-# 9. Gene density vs log2TPM (TPM > 1) -----------------
+# 8. Gene density vs log2TPM (TPM > 1) -----------------
 
 ## Filter to genes with TPM > 1 in either A or B 
 gene_scatter_tpm1 <- gene_scatter_df %>%
@@ -637,7 +632,6 @@ p_axi_wb_tpm1 <- plot_hist_tpm1(tpm1_hist_long, "AXI_WB")
 p_axi_pg_tpm1 <- plot_hist_tpm1(tpm1_hist_long, "AXI_PG")
 
 ## Save 
-
 outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
 
 # ggsave(file.path(outdir, "TPM1_hist_AXG.png"),    p_axg_tpm1,    width = 10, height = 6, dpi = 300)
@@ -646,7 +640,11 @@ outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/co
 # ggsave(file.path(outdir, "TPM1_hist_AXI_PG.png"), p_axi_pg_tpm1, width = 10, height = 6, dpi = 300)
 
 
-# 10. Per-individual log2(TPM_A/TPM_B) distribution across genes -------------
+
+# PER-INDIVIDUAL LOG2(TPM_A/TPM_B) ----------------------------------------
+
+
+# 9. Per-individual log2(TPM_A/TPM_B) distribution across genes -------------
 
 ## Load sample replicate map
 ## maps Population + Replicate to the actual leg/ovary sample IDs, so
@@ -656,6 +654,7 @@ outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/co
 sample_map <- read_excel(
   "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots/RNAseq_sample_reps.xlsx"
 )
+# excel sheet is also here: /nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/scripts/main
 
 sample_map_long <- sample_map %>%
   mutate(Population = if_else(Population == "AXP", "AXP_WB", Population)) %>%
@@ -715,6 +714,14 @@ outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/co
 #ggsave(file.path(outdir, "AXP_WB_indivLog2FC_byReplicate.png"), p_axp_wb_indiv_rep, width = 10, height = 5, dpi = 300)
 #ggsave(file.path(outdir, "AXI_WB_indivLog2FC_byReplicate.png"), p_axi_wb_indiv_rep, width = 10, height = 5, dpi = 300)
 #ggsave(file.path(outdir, "AXI_PG_indivLog2FC_byReplicate.png"), p_axi_pg_indiv_rep, width = 10, height = 5, dpi = 300)
+
+
+
+
+
+
+
+
 
 
 
