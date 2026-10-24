@@ -1,55 +1,58 @@
-library(readr)
-library(dplyr)
-library(stringr)
-library(writexl)
+# EAGLE-RC VCF read classes ----
 
-
-# Eagle VCF ---------------------------------------------------------------
-
-mapping_stats <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/mapping_stats_all.tsv")
-
-mapping_stats <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/mapping_stats_all.tsv",
-                          show_col_types = FALSE) %>%
+eagle_cls <- read_tsv("/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/eagle_vcf_read_classes.tsv",
+                      show_col_types = FALSE) %>%
+  filter(!str_detect(sample, "^AXP-MK")) %>%
+  mutate(hap_group = if_else(str_detect(haplotype, "^A"), "A", "B")) %>%
+  select(lineage, sample, input_pairs, hap_group, ref, unk) %>%
+  pivot_wider(names_from = hap_group, values_from = c(ref, unk)) %>%
   mutate(
-    # extract haplotype
-    haplotype  = str_extract(sample, "\\.(A1|A3|A|B1|B)\\.ref$") %>%
-      str_remove("^\\.") %>%
-      str_remove("\\.ref$"),
-    # extract clean sample name e.g. AXG-AB-L-1
-    sample     = str_extract(sample, "AX[A-Z]-[A-Z]+-[A-Z]-[0-9]+"),
-    # extract population e.g. AB, MK, WB, PG, TA, BG
-    population = str_extract(sample, "(?<=AX[A-Z]-)([A-Z]+)(?=-)"),
-    # extract tissue
-    tissue     = case_when(
-      str_detect(sample, "-L-") ~ "Leg",
-      str_detect(sample, "-O-") ~ "Ovary",
-      TRUE ~ "unknown"
-    ),
-    # extract replicate number
-    replicate  = str_extract(sample, "[0-9]+$")
+    tissue           = if_else(str_detect(sample, "-L-"), "Legs", "Ovary"),
+    unclassified     = unk_A,                                 # A-side unk only
+    classified_total = ref_A + ref_B + unclassified,          # reads EAGLE-RC evaluated
+    pct_A            = 100 * ref_A        / input_pairs,      # % of input
+    pct_B            = 100 * ref_B        / input_pairs,
+    pct_unclassified = 100 * unclassified / input_pairs,
+    pct_classified   = 100 * classified_total / input_pairs
+  )
+
+## Median (range) per lineage and tissue ----
+
+med_range_M   <- function(x) sprintf("%.2f (%.2f–%.2f)", median(x) / 1e6, min(x) / 1e6, max(x) / 1e6)
+med_range_pct <- function(x) sprintf("%.1f (%.1f–%.1f)", median(x), min(x), max(x))
+
+eagle_cls_summary <- eagle_cls %>%
+  group_by(lineage, tissue) %>%
+  summarise(
+    n_samples          = n(),
+    input_M            = med_range_M(input_pairs),
+    classified_M       = med_range_M(classified_total),
+    assigned_A_M       = med_range_M(ref_A),
+    assigned_B_M       = med_range_M(ref_B),
+    unclassified_M     = med_range_M(unclassified),
+    pct_classified     = med_range_pct(pct_classified),
+    pct_A              = med_range_pct(pct_A),
+    pct_B              = med_range_pct(pct_B),
+    pct_unclassified   = med_range_pct(pct_unclassified),
+    .groups = "drop"
   ) %>%
-  select(lineage, sample, population, tissue, replicate,
-         haplotype, total_mapped, primary_mapped, secondary)
+  rename(
+    "Population"                   = lineage,
+    "Tissue"                       = tissue,
+    "Replicates (n)"               = n_samples,
+    "Input read pairs (M)"         = input_M,
+    "Classified read pairs (M)"    = classified_M,
+    "Read pairs assigned to A (M)" = assigned_A_M,
+    "Read pairs assigned to B (M)" = assigned_B_M,
+    "Unclassified read pairs (M)"  = unclassified_M,
+    "Classified (% of input)"      = pct_classified,
+    "Assigned to A (% of input)"   = pct_A,
+    "Assigned to B (% of input)"   = pct_B,
+    "Unclassified (% of input)"    = pct_unclassified
+  )
 
+eagle_cls_summary
 
-print(mapping_stats)
-
-write_xlsx(mapping_stats,
-           "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/mapping_stats_eagle_VCF.xlsx")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+## Save ----
+write_csv(eagle_cls,         "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/eagle_vcf_read_classes_per_sample.csv")
+write_csv(eagle_cls_summary, "/nesi/nobackup/ga02470/rnaseq_map/eagle_vcf/eagle_vcf_read_classes_summary.csv")

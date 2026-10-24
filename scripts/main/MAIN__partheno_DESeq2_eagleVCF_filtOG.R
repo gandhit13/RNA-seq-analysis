@@ -605,14 +605,34 @@ print(colSums(A_mat))
 cat("\nB_dominant orthogroups per set:\n")
 print(colSums(B_mat))
 
-# Plot
-set_order <- c(
-  "axi_PG_ovary", "axi_WB_ovary", "axp_WB_ovary", "axg_ovary",
-  "axi_PG_legs",  "axi_WB_legs",  "axp_WB_legs", "axg_legs"
+# Plot ----
+
+## Readable set labels ----
+set_labels <- c(
+  axp_WB_legs  = "AXP legs",
+  axp_WB_ovary = "AXP ovary",
+  axg_legs     = "AXG legs",
+  axg_ovary    = "AXG ovary",
+  axi_WB_legs  = "AXI-WB legs",
+  axi_WB_ovary = "AXI-WB ovary",
+  axi_PG_legs  = "AXI-PG legs",
+  axi_PG_ovary = "AXI-PG ovary"
 )
 
+relabel_mat <- function(mat) {
+  colnames(mat) <- set_labels[colnames(mat)]
+  mat
+}
 
-plot_upset <- function(mat, title_text, sets_label = "Total orthogroups") {
+A_mat_lab <- relabel_mat(A_mat)
+B_mat_lab <- relabel_mat(B_mat)
+
+## Set order (top to bottom) ----
+# UpSetR draws the first set at the bottom, so reverse to read top-down
+set_order <- rev(unname(set_labels))
+
+## Plot function ----
+plot_upset <- function(mat, sets_label = "Total orthogroups") {
   upset(
     mat,
     sets            = set_order,
@@ -620,18 +640,21 @@ plot_upset <- function(mat, title_text, sets_label = "Total orthogroups") {
     order.by        = "freq",
     decreasing      = TRUE,
     mb.ratio        = c(0.6, 0.4),
-    text.scale      = c(1.4, 1.2, 1, 1, 1.2, 1),
+    text.scale      = c(2, 1.8, 1.8, 1.6, 2, 1.8),
     point.size      = 3,
     line.size       = 1,
-    mainbar.y.label = "Intersection Size",
+    mainbar.y.label = "Intersection size",
     sets.x.label    = sets_label
   )
 }
 
-pdf("/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/2_commonOrtho_paj0.5_min10counts/upset_HEB_all5pops.pdf", 
-    width = 14, height = 8)
-plot_upset(A_mat, sets_label = "A-dominant orthologs")
-plot_upset(B_mat, sets_label = "B-dominant orthologs")
+## Save ----
+pdf(file.path(OUT_DESEQ2, "upset_HEB_A_biased.pdf"), width = 16, height = 9, onefile = FALSE)
+plot_upset(A_mat_lab, sets_label = "A-biased orthologs")
+dev.off()
+
+pdf(file.path(OUT_DESEQ2, "upset_HEB_B_biased.pdf"), width = 16, height = 9, onefile = FALSE)
+plot_upset(B_mat_lab, sets_label = "B-biased orthologs")
 dev.off()
 
 
@@ -1439,6 +1462,39 @@ run_ora_pooled <- function(genes, background, term2gene, term2name, label,
   enrich  # return full unfiltered object for downstream use
 }
 
+## Re-plot pooled GO dotplots with larger text ----
+
+plot_go_pooled <- function(enrich, label, top_n = 20, width = 10, height = 9) {
+  if (is.null(enrich)) return(NULL)
+  enrich@result <- enrich@result %>% dplyr::filter(p.adjust <= 0.05, Count >= 10)
+  if (nrow(enrich@result) == 0) return(NULL)
+  
+  p <- dotplot(enrich,
+               x            = "GeneRatio",
+               color        = "p.adjust",
+               orderBy      = "x",
+               showCategory = top_n,
+               font.size    = 14,          # base size for all text
+               label_format = 40) +        # wrap long GO terms at 40 characters
+    ggtitle(gsub("_", " ", label)) +
+    theme(
+      axis.text.y  = element_text(size = 12),   # GO terms on left
+      axis.text.x  = element_text(size = 12),
+      axis.title.x = element_text(size = 15),
+      legend.title = element_text(size = 14),
+      legend.text  = element_text(size = 12),
+      plot.title   = element_text(size = 16, face = "bold"),
+      plot.margin  = margin(10, 20, 10, 10)
+    )
+  
+  ggsave(file.path(OUT_GO_POOLED, paste0(label, "_GO_dotplot_minGSS10_maxGSS200.pdf")),
+         p, width = width, height = height)
+  p
+}
+
+purrr::iwalk(go_pooled_results, ~ plot_go_pooled(.x, paste0("pooled_", .y, "_dominant")))
+
+
 # Run the four pooled comparisons
 # A-dominant foreground always uses background_A_pooled (A haplotype genes)
 # B-dominant foreground always uses background_B_pooled (B haplotype genes)
@@ -1459,7 +1515,7 @@ go_pooled_results <- list(
 )
 
 # Save GO enrich objects
-saveRDS(go_pooled_results, file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
+#saveRDS(go_pooled_results, file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
 go_pooled_results <- readRDS(file.path(OUT_GO_POOLED, "GO_results_pooled.rds"))
 
 go_pooled_results$legs_A@result %>% head
@@ -1877,6 +1933,64 @@ upset(
 dev.off()
 
 
+# 16f. UpSet of populations across all pooled GO sets ---------------------
+
+# 16f. UpSet of populations across all pooled GO sets ---------------------
+
+library(ComplexUpset)   # ggplot-based UpSet plots (allows coloured, stacked bars)
+
+## Labels and colours ----
+# file codes -> readable gene set names (also sets the legend order)
+set_labels <- c(legs_A  = "Legs A-biased",  ovary_A = "Ovary A-biased",
+                legs_B  = "Legs B-biased",  ovary_B = "Ovary B-biased")
+# one colour per gene set (orange = A, blue = B, darker = legs, lighter = ovary)
+set_cols   <- c("Legs A-biased"  = "#D55E00", "Ovary A-biased" = "#E69F00",
+                "Legs B-biased"  = "#0072B2", "Ovary B-biased" = "#56B4E9")
+
+## One row per GO term per gene set ----
+go_pop_all <- go_pop %>%                                   # table from 16e (1/0 per population)
+  dplyr::rename(AXI_WB = `AXI-WB`, AXI_PG = `AXI-PG`) %>%  # ComplexUpset breaks on "-" in names
+  dplyr::mutate(
+    gene_set = factor(set_labels[set], levels = set_labels),       # legs_A -> "Legs A-biased"
+    dplyr::across(c(AXG, AXP, AXI_WB, AXI_PG), as.logical)         # 1/0 -> TRUE/FALSE (required)
+  )
+
+## Plot ----
+p_go_pops <- upset(
+  go_pop_all,                                        # data, one row = one GO term in one gene set
+  intersect   = c("AXI_PG", "AXI_WB", "AXP", "AXG"), # the 4 population columns = the sets
+  name        = NULL,                                # no x-axis title under the dot matrix
+  labeller    = function(x) gsub("_", "-", x),       # show AXI_WB as AXI-WB on the plot
+  sort_sets   = FALSE,                               # keep population order as given above
+  width_ratio = 0.2,                                 # width of the left set-size bars
+  base_annotations = list(
+    "Shared GO terms" =
+      intersection_size(
+        counts  = FALSE,                             # turn off built-in totals (they overlap)
+        mapping = aes(fill = gene_set)
+      ) +
+      # numbers inside segments, only if >= 5 terms
+      geom_text(
+        aes(label = ifelse(after_stat(count) >= 5, after_stat(count), ""),
+            y = after_stat(count), group = gene_set),
+        stat = "count", position = position_stack(vjust = 0.5),
+        colour = "white", size = 3
+      ) +
+      # one total above each bar
+      geom_text(
+        aes(label = after_stat(count), y = after_stat(count), group = 1),
+        stat = "count", vjust = -0.4, size = 3.5
+      ) +
+      scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +   # room for totals
+      scale_fill_manual(values = set_cols, name = NULL)
+  ),
+  set_sizes = upset_set_size() + ylab("GO terms"),   # left bars = total terms per population
+  themes    = upset_default_themes(text = element_text(size = 12))  # base font size
+)
+
+## Save ----
+ggsave(file.path(OUT_GO_POOLED, "upset_GO_pops_all_sets.pdf"), p_go_pops, width = 9, height = 6)
+
 # 17. KEGG pooled dominance/tissue ---------------------------------------
 
 ## a) discontinued - KEGG_ko -------------
@@ -1976,145 +2090,115 @@ for (nm in names(pathway_results)) {
 #ovary_B : no_results
 
 
-
 # 18. Annotate GO/KEGG csv results ----------------------------------------
+# Adds readable gene names to every ORA csv.
+# Pooled files get one column per population (AXG, AXP, AXI-WB, AXI-PG)
+# plus a combined column, e.g. "AXG Mhc, AXP Mhc, AXI-WB Act5C".
+# Per-population files get a single column, e.g. "Mhc, Act5C, Rdrp".
 
-# Build gene name lookup table that maps gene IDs to preffered gene names using eggNOG emapper annotation file
-# prefix: lineage label prepended to gene IDs in pooled analyses (e.g. "axg")
-# NULL for per-lineage analyses where IDs are unprefixed
-build_gene_name_lookup <- function(emapper_file, prefix = NULL) {
-  # read eggnog annotations
-  df <- read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
-    # rename the first column to query
+## Gene name lookups ----
+build_gene_name_lookup <- function(emapper_file) {
+  read_tsv(emapper_file, comment = "##", col_types = cols()) %>%
     rename(query = `#query`) %>%
-    # select Preferred_name column
-    dplyr::select(query, Preferred_name) %>%
-    mutate(
-      # remove .t suffix for the geneIDs
-      gene = gsub("\\.t\\d+$", "", query),
-      # add Preffered_name or NA if it doesn't exist
-      gene_name = ifelse(Preferred_name == "-" | is.na(Preferred_name),
-                         NA_character_, Preferred_name)
-    ) %>%
-    # keep only gene ID and its name
-    dplyr::select(gene, gene_name) %>%
-    # remove duplicates
-    distinct() %>%
-    drop_na()
-  if (!is.null(prefix)) df <- df %>% mutate(gene = paste0(prefix, "|", gene))
-  df
+    transmute(gene      = gsub("\\.t\\d+$", "", query),
+              gene_name = na_if(Preferred_name, "-")) %>%
+    drop_na() %>%
+    distinct(gene, .keep_all = TRUE)
 }
 
+gene_names <- list(
+  axg = build_gene_name_lookup(file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations")),
+  axp = build_gene_name_lookup(file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations")),
+  axi = build_gene_name_lookup(file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"))
+)
 
-gene_names_axg <- build_gene_name_lookup(
-  file.path(EGGNOG_DIR, "axg_annevo_gemoma_combined.emapper.annotations"))
-gene_names_axp <- build_gene_name_lookup(
-  file.path(EGGNOG_DIR, "axp_annevo_gemoma_combined.emapper.annotations"))
-gene_names_axi <- build_gene_name_lookup(
-  file.path(EGGNOG_DIR, "axi_annevo_gemoma_combined.emapper.annotations"))
+# Gene ID -> preferred name (keeps the ID when no name exists)
+get_name <- function(ids, lineage) {
+  lk <- gene_names[[lineage]]
+  nm <- lk$gene_name[match(ids, lk$gene)]
+  if_else(is.na(nm), ids, nm)
+}
 
-# Named list for fast dispatch by lineage prefix
-lineage_lookups <- list(
-  axg = gene_names_axg,
-  axp = gene_names_axp,
-  axi = gene_names_axi
-) 
+## Population of each pooled gene ----
+# Pooled IDs only carry "axi", so AXI-WB and AXI-PG are recovered
+# from the per-population gene sets in section 15
+lineage_of <- c(AXG = "axg", AXP = "axp", `AXI-WB` = "axi", `AXI-PG` = "axi")
 
-# Annotation function
+pop_gene_sets <- list(
+  legs_A  = list(AXG = axg_legs_A_genes,  AXP = axp_WB_legs_A_genes,
+                 `AXI-WB` = axi_WB_legs_A_genes,  `AXI-PG` = axi_PG_legs_A_genes),
+  legs_B  = list(AXG = axg_legs_B_genes,  AXP = axp_WB_legs_B_genes,
+                 `AXI-WB` = axi_WB_legs_B_genes,  `AXI-PG` = axi_PG_legs_B_genes),
+  ovary_A = list(AXG = axg_ovary_A_genes, AXP = axp_WB_ovary_A_genes,
+                 `AXI-WB` = axi_WB_ovary_A_genes, `AXI-PG` = axi_PG_ovary_A_genes),
+  ovary_B = list(AXG = axg_ovary_B_genes, AXP = axp_WB_ovary_B_genes,
+                 `AXI-WB` = axi_WB_ovary_B_genes, `AXI-PG` = axi_PG_ovary_B_genes)
+)
 
-# For each "/" separated gene ID in the geneID column:
-#   Pooled format "axg|chr01_A1-g1":
-#     splits on "|" → lineage + bare ID
-#     looks up Preferred_name in the correct lineage table
-#     returns "axg|Rdrp" (or "axg|chr01_A1-g1" if no name found)
-#   Per-lineage format "chr01_A1-g1" (no prefix):
-#     looks up in fallback_lookup (the lineage-specific table for that file)
-#     returns "Rdrp" (or "chr01_A1-g1" if no name found)
+## Format one term (pooled) ----
+format_pooled <- function(ids, sets) {
+  ids  <- str_split(ids, "/")[[1]]
+  lin  <- str_extract(ids, "^[^|]+")          # axg / axp / axi
+  bare <- str_remove(ids, "^[^|]+\\|")        # gene ID without prefix
+  
+  # population x gene name (an AXI gene can belong to both WB and PG)
+  hits <- imap_dfr(sets, function(genes, pop) {
+    keep <- lin == lineage_of[[pop]] & bare %in% genes
+    tibble(population = pop, gene = get_name(bare[keep], lineage_of[[pop]]))
+  }) %>%
+    distinct()
+  
+  per_pop <- map_chr(names(sets), function(p) {
+    g <- hits$gene[hits$population == p]
+    if (length(g) == 0) NA_character_ else paste(g, collapse = ", ")
+  })
+  
+  tibble(gene_names = paste(hits$population, hits$gene, collapse = ", ")) %>%
+    bind_cols(as_tibble_row(set_names(per_pop, names(sets))))
+}
 
-# Function to annotate geneIDs with gene names
-# lookup table for per-lineage analyses is NULL because it doesn't have the lineage prefix
-annotate_gene_names <- function(df, fallback_lookup = NULL) {
+## Annotate a whole table ----
+annotate_pooled <- function(df, set_key) {
+  bind_cols(df, map_dfr(df$geneID, format_pooled, sets = pop_gene_sets[[set_key]]))
+}
+
+annotate_single <- function(df, lineage) {
   df %>%
     mutate(gene_names = map_chr(geneID, function(ids) {
-      # split the gene list so each gene can get processed separately (e.g.: axg|gene1, axp|gene1, etc.)
-      genes  <- str_split(ids, "/")[[1]]
-      # process each gene separately
-      result <- map_chr(genes, function(g) {
-        # if the gene carries a lineage prefix, split the geneID from prefix
-        if (str_detect(g, "\\|")) {
-          parts   <- str_split_fixed(g, "\\|", 2)
-          lineage <- parts[1]
-          bare_id <- parts[2]
-          # choose the lookup table for that lineage (produced above)
-          lookup  <- lineage_lookups[[lineage]]
-          # look up the preferred gene name and return annotated name (e.g.: axg|Rdrp)
-          if (!is.null(lookup)) {
-            nm <- lookup$gene_name[match(bare_id, lookup$gene)]
-            if (!is.na(nm)) return(paste0(lineage, "|", nm))
-          }
-          g  
-        } else {
-          # per-lineage ORA has no prefix, so it will map IDs directly to gene name (e.g.: geneXXX to Rdrp)
-          if (!is.null(fallback_lookup)) {
-            nm <- fallback_lookup$gene_name[match(g, fallback_lookup$gene)]
-            if (!is.na(nm)) return(nm)
-          }
-          g   # return the gene ID if gene name is absent
-        }
-      })
-      # remove duplicate names
-      paste(unique(result), collapse = "/")
+      bare <- str_remove(str_split(ids, "/")[[1]], "^[^|]+\\|")
+      paste(unique(get_name(bare, lineage)), collapse = ", ")
     }))
 }
 
-# Picks the correct fallback lookup for per-lineage files based on filename.
-# Pooled files return NULL since the lineage prefix is handled per-gene inside annotate_gene_names()
-pick_fallback_lookup <- function(filename) {
-  bn <- basename(filename)
-  if      (grepl("^axg", bn)) gene_names_axg
-  else if (grepl("^axp", bn)) gene_names_axp
-  else if (grepl("^axi", bn)) gene_names_axi
-  else                         NULL
+# Pooled or single population, from the file name
+file_info <- function(f) {
+  bn <- basename(f)
+  if (str_detect(bn, "^pooled_")) {
+    m <- str_match(bn, "^pooled_(legs|ovary)_(A|B)")
+    list(type = "pooled", key = paste(m[2], m[3], sep = "_"))
+  } else {
+    list(type = "single", lineage = str_extract(tolower(bn), "^ax[gpi]"))
+  }
 }
 
-# Annotate all GO/KEGG output directories
-dirs_to_annotate <- list(
-  go_per_lineage   = OUT_GO,           # clusterProfiler per-lineage
-  kegg_per_lineage = OUT_KEGG,         # KEGG per-lineage
-  go_pooled        = OUT_GO_POOLED,    # pooled lineages
-  go_lineage_pool  = OUT_GO_LINEAGE    # pooled tissue/dominance per lineage
-)
+## Run on all GO/KEGG folders ----
+dirs_to_annotate <- c(
+  go_per_lineage   = OUT_GO,
+  go_pooled        = OUT_GO_POOLED)
 
-# Saves outputs into "annotated" folder
-for (dir_label in names(dirs_to_annotate)) {
-  dir_path  <- dirs_to_annotate[[dir_label]]
+for (dir_path in dirs_to_annotate) {
   out_annot <- file.path(dir_path, "annotated")
   dir.create(out_annot, showWarnings = FALSE, recursive = TRUE)
   
-  csv_files <- list.files(dir_path, pattern = "_ORA.*\\.csv$",
-                          full.names = TRUE, recursive = FALSE)
-  
-  if (length(csv_files) == 0) {
-    cat(dir_label, "— no CSV files found, skipping\n")
-    next
-  }
-  
-  cat(dir_label, "—", length(csv_files), "files to annotate\n")
-  
-  for (f in csv_files) {
+  for (f in list.files(dir_path, pattern = "_ORA.*\\.csv$", full.names = TRUE)) {
     df <- read.csv(f, check.names = FALSE)
+    if (!"geneID" %in% colnames(df) || nrow(df) == 0) next
     
-    if (!"geneID" %in% colnames(df)) {
-      cat("  Skipping (no geneID column):", basename(f), "\n")
-      next
-    }
+    info     <- file_info(f)
+    df_annot <- if (info$type == "pooled") annotate_pooled(df, info$key) else annotate_single(df, info$lineage)
     
-    fallback <- pick_fallback_lookup(f)
-    df_annot <- annotate_gene_names(df, fallback_lookup = fallback)
-    
-    out_file <- file.path(out_annot, basename(f))
-    write.csv(df_annot, out_file, row.names = FALSE)
-    cat("  Annotated:", basename(f), "\n")
+    write.csv(df_annot, file.path(out_annot, basename(f)), row.names = FALSE)
+    cat("Annotated:", basename(f), "\n")
   }
 }
 
@@ -2966,6 +3050,250 @@ all_og_coords %>%
 # 7526  321 Mb
 
 
+# 21b. HEB along genome - nicer plots --------------------------------
+
+# Template layout: one block per haplotype (A, B), stacked tracks,
+# chromosome names on top, position (Mb) per chromosome at the bottom,
+# horizontal track labels on the left, legends collected on the right.
+# Needs (from sections 19-21): *_plot lists from prep_heb_plot_df(),
+# load_gene_density(), load_repeat_density(), get_gc_coords(), make_smooth_loess(),
+# og_remove, common_ogs_vcf, *_vcf_counts, *_layout
+
+
+OUT_GENOME <- file.path(OUT_PLOT, "genome_tracks")
+dir.create(OUT_GENOME, showWarnings = FALSE, recursive = TRUE)
+
+
+## Colours and labels ----
+heb_cols <- c("A_dominant" = "#0072B2", "B_dominant" = "#D55E00", "Nondominant" = "grey88")
+heb_labs <- c("A_dominant" = "A-biased", "B_dominant" = "B-biased", "Nondominant" = "Unbiased")
+nrm_cols <- c("Reciprocal monophyly" = "grey88", "Non-reciprocal monophyly" = "#D62839")
+
+
+## Shared theme ----
+theme_genome <- theme_bw(base_size = 12) +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    panel.grid.major.y = element_line(colour = "grey94", linewidth = 0.3),
+    panel.border       = element_rect(colour = "grey85", fill = NA, linewidth = 0.3),  # light chr dividers
+    panel.spacing.x    = unit(0, "pt"),                  # chromosomes sit side by side
+    strip.background   = element_blank(),
+    strip.text.x       = element_text(size = 10, margin = margin(b = 2)),
+    axis.title.y       = element_text(angle = 0, vjust = 0.5, hjust = 1, size = 12),  # horizontal track labels
+    axis.title.x       = element_text(size = 12),
+    axis.text.y        = element_text(size = 9, colour = "grey30"),
+    axis.text.x        = element_text(size = 9, colour = "grey30"),
+    axis.ticks         = element_line(colour = "grey70", linewidth = 0.3),
+    legend.title       = element_text(face = "bold", size = 13),
+    legend.text        = element_text(size = 12),
+    legend.key.size    = unit(0.6, "cm"),
+    plot.margin        = margin(1, 5, 1, 5)
+  )
+
+# x axis only on the bottom track, chromosome names only on the top track
+no_x     <- theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+                  axis.title.x = element_blank())
+no_strip <- theme(strip.text.x = element_blank())
+
+
+## Plot one haplotype ----
+# heb_plot_list: output of prep_heb_plot_df()
+# nrm_df / kept_df: output of get_gc_coords() for removed / kept OGs
+# smooth_dat: output of make_smooth_loess() (optional)
+# y_lim: log2FC limits, values beyond are squished to the edge
+plot_heb_genome <- function(heb_plot_list, gene_df, repeat_df, nrm_df, kept_df,
+                            smooth_dat = NULL, hap_label = "A", y_lim = 5) {
+  
+  chr_sizes <- heb_plot_list$chr_sizes
+  chr_lvls  <- chr_sizes$Chr
+  
+  # chr01_A1 -> chr01; chr08_B_chr15_B -> chr08-chr15
+  chr_labs <- chr_lvls %>%
+    str_replace("(chr[0-9]+)_[AB][0-9]*_(chr[0-9]+)_[AB][0-9]*", "\\1-\\2") %>%
+    str_replace("_[AB][0-9]*$", "") %>%
+    set_names(chr_lvls)
+  
+  # keep HEB chromosomes, fix their order and convert position to Mb
+  prep <- function(df) {
+    df %>%
+      dplyr::filter(Chr %in% chr_lvls) %>%
+      dplyr::mutate(Chr = factor(Chr, levels = chr_lvls), pos_mb = midpoint / 1e6)
+  }
+  
+  # invisible points at 0 and chr end so every panel spans the whole chromosome
+  chr_extent <- chr_sizes %>%
+    dplyr::transmute(Chr = factor(Chr, levels = chr_lvls), start = 0, end = chr_size / 1e6) %>%
+    tidyr::pivot_longer(c(start, end), values_to = "pos_mb")
+  
+  # layers shared by every track: one facet per chromosome, width = chr length
+  base <- list(
+    geom_blank(data = chr_extent, aes(x = pos_mb), inherit.aes = FALSE),
+    facet_grid(. ~ Chr, scales = "free_x", space = "free_x",
+               labeller = as_labeller(chr_labs)),
+    scale_x_continuous(breaks = seq(100, 2000, by = 100), expand = c(0, 0)),
+    theme_genome
+  )
+  
+  ### HEB tracks ----
+  heb <- prep(heb_plot_list$data) %>%
+    dplyr::mutate(dominance = factor(dominance, levels = names(heb_cols)))
+  
+  # LOESS output has genome-wide cum_pos, convert back to position within chr
+  if (!is.null(smooth_dat)) {
+    smooth_dat <- smooth_dat %>%
+      dplyr::left_join(chr_sizes %>% dplyr::select(Chr, offset), by = "Chr") %>%
+      dplyr::mutate(midpoint = cum_pos - offset) %>%
+      prep()
+  }
+  
+  make_heb <- function(tissue_name) {
+    d <- heb %>% dplyr::filter(tissue == tissue_name)
+    p <- ggplot() +
+      base +
+      geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.3) +
+      # unbiased genes behind, biased genes on top
+      geom_point(data = d %>% dplyr::filter(dominance == "Nondominant"),
+                 aes(pos_mb, log2FoldChange, colour = dominance), size = 0.4) +
+      geom_point(data = d %>% dplyr::filter(dominance != "Nondominant"),
+                 aes(pos_mb, log2FoldChange, colour = dominance), size = 0.8, alpha = 0.9) +
+      scale_colour_manual(values = heb_cols, labels = heb_labs, name = "HEB", drop = FALSE) +
+      scale_y_continuous(limits = c(-y_lim, y_lim), oob = scales::squish) +
+      guides(colour = guide_legend(override.aes = list(size = 3.5, alpha = 1))) +
+      labs(y = paste0(tissue_name, "\nlog2FC (A/B)"))
+    if (!is.null(smooth_dat)) {
+      p <- p + geom_line(data = smooth_dat %>% dplyr::filter(tissue == tissue_name),
+                         aes(pos_mb, smooth_lfc, group = Chr),
+                         colour = "grey20", linewidth = 0.5)
+    }
+    p
+  }
+  
+  ### Gene and repeat density tracks ----
+  # rolling mean per chromosome (k = 10 windows)
+  roll <- function(df, col, k = 10) {
+    df %>%
+      dplyr::group_by(Chr) %>%
+      dplyr::mutate({{ col }} := zoo::rollapply({{ col }}, k, mean, fill = NA,
+                                                align = "center", na.rm = TRUE)) %>%
+      dplyr::ungroup() %>%
+      dplyr::filter(!is.na({{ col }}))
+  }
+  
+  genes   <- prep(gene_df)
+  repeats <- prep(repeat_df)
+  gene_med   <- median(genes$gene_count,     na.rm = TRUE)   # genome-wide medians (raw)
+  repeat_med <- median(repeats$frac_covered, na.rm = TRUE)
+  genes   <- roll(genes,   gene_count)
+  repeats <- roll(repeats, frac_covered)
+  
+  make_line <- function(df, col, line_col, y_lab, med) {
+    ggplot(df, aes(pos_mb, {{ col }}, group = Chr)) +
+      base +
+      geom_hline(yintercept = med, linetype = "dotted", colour = "grey40", linewidth = 0.3) +
+      geom_line(colour = line_col, linewidth = 0.4) +
+      labs(y = y_lab)
+  }
+  
+  ### Ortholog tree track (2 Mb bins) ----
+  bin_counts <- function(df, type) {
+    prep(df) %>%
+      dplyr::mutate(pos_mb = floor(pos_mb / 2) * 2 + 1, type = type) %>%
+      dplyr::count(Chr, pos_mb, type)
+  }
+  
+  orth <- dplyr::bind_rows(
+    bin_counts(kept_df, "Reciprocal monophyly"),       # drawn first (behind)
+    bin_counts(nrm_df,  "Non-reciprocal monophyly")    # drawn on top
+  ) %>%
+    dplyr::mutate(type = factor(type, levels = names(nrm_cols)))
+  
+  p_orth <- ggplot(orth, aes(pos_mb, n, fill = type)) +
+    base +
+    geom_col(width = 1.8, position = "identity") +
+    scale_fill_manual(values = nrm_cols, name = "Ortholog trees") +
+    labs(y = "N ortho.\nper 2 Mb", x = "Position (Mb)")
+  
+  ### Stack tracks ----
+  p_leg   <- make_heb("Leg")   + no_x
+  p_ovary <- make_heb("Ovary") + no_x + no_strip
+  p_gene  <- make_line(genes,   gene_count,   "#009E73", "Gene\ncount",      gene_med)   + no_x + no_strip
+  p_rep   <- make_line(repeats, frac_covered, "#9370DB", "Repeat\nfraction", repeat_med) + no_x + no_strip
+  p_orth  <- p_orth + no_strip
+  
+  (p_leg / p_ovary / p_gene / p_rep / p_orth) +
+    plot_layout(heights = c(2, 2, 0.8, 0.8, 0.8), guides = "collect") +
+    plot_annotation(title = hap_label,
+                    theme = theme(plot.title = element_text(face = "bold", size = 14)))
+}
+
+
+## Helpers to build and save each population ----
+
+# Build one haplotype block (NRM and kept OG coordinates from the same reference)
+make_hap_plot <- function(plot_list, genes, repeats, counts, sco_col, layout, hap_label) {
+  plot_heb_genome(
+    plot_list, genes, repeats,
+    nrm_df     = get_gc_coords(og_remove,      counts, sco_col, layout),
+    kept_df    = get_gc_coords(common_ogs_vcf, counts, sco_col, layout),
+    smooth_dat = make_smooth_loess(plot_list, genes_per_fit = 50),
+    hap_label  = hap_label
+  )
+}
+
+# Save one haplotype as its own figure
+save_hap <- function(p, name, width = 16, height = 9) {
+  ggsave(file.path(OUT_GENOME, paste0("HEB_genome_", name, ".pdf")), p,
+         device = cairo_pdf, width = width, height = height)
+  p
+}
+
+
+## AXG ----
+p_axg_A <- save_hap(make_hap_plot(axg_A1_plot, axg_A1_genes, axg_A1_repeats, axg_A1_vcf_counts,
+                                  "axg_A1",   axg_A1_layout, "A"), "AXG_A")
+p_axg_B <- save_hap(make_hap_plot(axg_B_plot,  axg_B_genes,  axg_B_repeats,  axg_B_vcf_counts,
+                                  "axg_A3_B", axg_B_layout,  "B"), "AXG_B")
+
+## AXP ----
+p_axp_A <- save_hap(make_hap_plot(axp_A1_plot, axp_A1_genes, axp_A1_repeats, axp_A1_vcf_counts,
+                                  "axp_A1", axp_A1_layout, "A"), "AXP_WB_A")
+p_axp_B <- save_hap(make_hap_plot(axp_B_plot,  axp_B_genes,  axp_B_repeats,  axp_B_vcf_counts,
+                                  "axp_B",  axp_B_layout,  "B"), "AXP_WB_B")
+
+## AXI-WB ----
+p_axi_wb_A <- save_hap(make_hap_plot(axi_WB_A_plot, axi_A_genes,  axi_A_repeats,  axi_WB_A_vcf_counts,
+                                     "axi_A",  axi_A_layout,  "A"), "AXI_WB_A")
+p_axi_wb_B <- save_hap(make_hap_plot(axi_WB_B_plot, axi_B1_genes, axi_B1_repeats, axi_WB_B1_vcf_counts,
+                                     "axi_B1", axi_B1_layout, "B"), "AXI_WB_B")
+
+## AXI-PG ----
+# same reference as AXI-WB
+p_axi_pg_A <- save_hap(make_hap_plot(axi_PG_A_plot, axi_A_genes,  axi_A_repeats,  axi_WB_A_vcf_counts,
+                                     "axi_A",  axi_A_layout,  "A"), "AXI_PG_A")
+p_axi_pg_B <- save_hap(make_hap_plot(axi_PG_B_plot, axi_B1_genes, axi_B1_repeats, axi_WB_B1_vcf_counts,
+                                     "axi_B1", axi_B1_layout, "B"), "AXI_PG_B")
+
+
+## Genome-wide gene and repeat density ----
+# Same values as the dotted lines (median of raw windows), plus the mean
+density_summary <- purrr::imap_dfr(
+  list(AXG_A  = list(axg_A1_genes, axg_A1_repeats), AXG_B  = list(axg_B_genes,  axg_B_repeats),
+       AXP_A  = list(axp_A1_genes, axp_A1_repeats), AXP_B  = list(axp_B_genes,  axp_B_repeats),
+       AXI_A  = list(axi_A_genes,  axi_A_repeats),  AXI_B  = list(axi_B1_genes, axi_B1_repeats)),
+  ~ tibble(
+    haplotype        = .y,
+    window_Mb        = median(.x[[1]]$end - .x[[1]]$start) / 1e6,
+    gene_median      = median(.x[[1]]$gene_count,     na.rm = TRUE),
+    gene_mean        = mean(.x[[1]]$gene_count,       na.rm = TRUE),
+    repeat_median    = median(.x[[2]]$frac_covered,   na.rm = TRUE),
+    repeat_mean      = mean(.x[[2]]$frac_covered,     na.rm = TRUE)
+  )
+)
+print(density_summary)
+readr::write_csv(density_summary, file.path(OUT_GENOME, "genome_density_summary.csv"))
+
+
 
 # 22. Heatmap of all HEB genes -------------------------------------------------
 
@@ -3032,56 +3360,72 @@ head(dom_mat)
 n_heb <- rowSums(dom_mat == "A_dominant" | dom_mat == "B_dominant", na.rm = TRUE)
 head(n_heb)
 
-## d. Row clustering ----------------------------------------------------------
+## d. Row clustering (all HEB orthologs together) -----------------------------
 gower_mat <- as.matrix(daisy(lfc_mat_heb_capped, metric = "gower"))
 gower_mat[is.na(gower_mat)] <- 1
-gower_dist_fixed <- as.dist(gower_mat)
-row_dendro <- as.dendrogram(hclust(gower_dist_fixed, method = "ward.D2"))
+row_dendro <- as.dendrogram(hclust(as.dist(gower_mat), method = "ward.D2"))
 
-## e. Column clustering ---------------------------------------------------------
-col_cor    <- cor(lfc_mat_heb_capped, use = "pairwise.complete.obs", method = "pearson")
-col_dendro <- as.dendrogram(hclust(as.dist(1 - col_cor), method = "ward.D2"))
+# Mean log2FC per ortholog, used to put blue (A-biased) branches above red (B-biased)
+row_weight <- -rowMeans(lfc_mat_heb_capped, na.rm = TRUE)
 
-# Extract lineage and tissue labels
-lineage_vec <- str_remove(colnames(lfc_mat_heb_capped), "_legs$|_ovary$")
+## e. Readable column labels (same as UpSet) ---------------------------------
+col_labels <- c(
+  axp_WB_legs  = "AXP legs",    axp_WB_ovary = "AXP ovary",
+  axg_legs     = "AXG legs",    axg_ovary    = "AXG ovary",
+  axi_WB_legs  = "AXI-WB legs", axi_WB_ovary = "AXI-WB ovary",
+  axi_PG_legs  = "AXI-PG legs", axi_PG_ovary = "AXI-PG ovary"
+)
+
+lineage_vec <- recode(str_remove(colnames(lfc_mat_heb_capped), "_legs$|_ovary$"),
+                      axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB", axi_PG = "AXI-PG")
 tissue_vec  <- ifelse(str_detect(colnames(lfc_mat_heb_capped), "_legs$"), "Legs", "Ovary")
 
-# Annotate heatmap with colours
+lfc_plot <- lfc_mat_heb_capped
+colnames(lfc_plot) <- col_labels[colnames(lfc_plot)]
+
+## f. Column clustering --------------------------------------------------------
+col_cor    <- cor(lfc_plot, use = "pairwise.complete.obs", method = "pearson")
+col_dendro <- as.dendrogram(hclust(as.dist(1 - col_cor), method = "ward.D2"))
+
+## g. Annotations -------------------------------------------------------------
 col_anno <- HeatmapAnnotation(
-  lineage = lineage_vec,
-  tissue  = tissue_vec,
+  Population = lineage_vec,
+  Tissue     = tissue_vec,
   col = list(
-    lineage = c(axg = "#E69F00", axp_WB = "#56B4E9",
-                axi_WB = "#009E73", axi_PG = "#CC79A7"),
-    tissue = c(Legs = "#440154", Ovary = "#FDE725")  )
+    Population = c(AXG = "#E69F00", AXP = "#56B4E9", `AXI-WB` = "#009E73", `AXI-PG` = "#CC79A7"),
+    Tissue     = c(Legs = "#440154", Ovary = "#FDE725")
+  )
 )
 
 row_anno <- rowAnnotation(
-  n_HEB = anno_barplot(n_heb, gp = gpar(fill = "grey40"), width = unit(1.5, "cm"))
+  `n HEB` = anno_barplot(n_heb, gp = gpar(fill = "grey40", col = NA), width = unit(1.5, "cm"))
 )
-
 
 col_fun <- colorRamp2(c(-5, 0, 5), c("#D55E00", "white", "#0072B2"))
 
-
-## f. Draw heatmap ------------------------------------------------------------
+## h. Draw heatmap ------------------------------------------------------------
 ht_heb <- Heatmap(
-  lfc_mat_heb_capped,
+  lfc_plot,
   name               = "log2FC\n(A/B)",
   col                = col_fun,
   top_annotation     = col_anno,
   right_annotation   = row_anno,
-  show_row_names     = FALSE,
   cluster_rows       = row_dendro,
+  row_dend_reorder   = row_weight,          # blue branches on top, red below
+  row_dend_side      = "left",
+  row_dend_width     = unit(1.5, "cm"),
+  show_row_names     = FALSE,
   cluster_columns    = col_dendro,
-  show_column_dend   = TRUE,
-  column_dend_height = unit(2, "cm"),
+  column_dend_height = unit(1.5, "cm"),
+  column_names_rot   = 45,
+  column_names_gp    = gpar(fontsize = 10),
   na_col             = "grey90",
-  row_title          = paste0(nrow(lfc_mat_heb_capped), " HEB orthogroups"),
-  heatmap_legend_param = list(title = "log2FC\n(A/B)")
+  width              = unit(8, "cm"),
+  height             = unit(12, "cm"),
+  row_title          = paste0(nrow(lfc_plot), " HEB orthologs")
 )
 
-png(file.path(OUT_HM, "HEB_heatmap_all_lineages.png"), width = 9, height = 11, units = "in", res = 300)
+png(file.path(OUT_HM, "HEB_heatmap_all_lineages.png"), width = 7, height = 8, units = "in", res = 300)
 draw(ht_heb, merge_legend = TRUE)
 dev.off()
 
@@ -3432,621 +3776,374 @@ if (!is.null(chitin_result)) plot_go_group_heatmap(chitin_result, "chitin", OUT_
 ## OG0006905 as "BTB"
 
 
-# TO DO - Quantifying repeatability of HEB per ortholog ---------------------------
+# 24. HEB magnitude vs overall expression ----------------------------------
+# Question: are strongly biased genes more lowly or more highly expressed?
+#   HEB magnitude    = |log2FC| (A vs B) from DESeq2
+#   Expression level = mean of log2TPM_A and log2TPM_B, averaged across replicates
+# Needs: sco, *_vcf_counts and *_mats (sections 2-9),
+#        DESeq2 objects (section 15) and standardise_dominance() (section 15)
 
-# Put DESeq2 results into one long df
-res_list <- list(
-  axg_legs     = axg_vcf_legs$res_df,
-  axg_ovary    = axg_vcf_ovary$res_df,
-  axp_legs     = axp_WB_vcf_legs$res_df,
-  axp_ovary    = axp_WB_vcf_ovary$res_df,
-  axi_WB_legs  = axi_WB_vcf_legs$res_df,
-  axi_WB_ovary = axi_WB_vcf_ovary$res_df,
-  axi_PG_legs  = axi_PG_vcf_legs$res_df,
-  axi_PG_ovary = axi_PG_vcf_ovary$res_df
-)
+OUT_EXPR <- file.path(OUT_DESEQ2, "HEB_vs_expression")
+dir.create(OUT_EXPR, showWarnings = FALSE, recursive = TRUE)
 
-heb_long <- imap_dfr(res_list, function(df, cond_name) {
-  df %>%
-    select(Orthogroup, log2FoldChange, padj) %>%   # just the columns we need
-    mutate(condition = cond_name)                   # tag which lineage x tissue this row came from
-}) %>%
-  mutate(
-    lineage = str_remove(condition, "_legs$|_ovary$"),           # pull out e.g. "axg" from "axg_legs"
-    tissue  = if_else(str_detect(condition, "_legs$"), "legs", "ovary")
-  )
-
-head(heb_long)
-table(heb_long$tissue, heb_long$lineage)
+pop_levels <- c("AXG", "AXP", "AXI-WB", "AXI-PG")
+dir_cols   <- c("A-biased" = "#0072B2", "B-biased" = "#D55E00")
 
 
-# filter to ovary only, keep genes that were actually testable
-ovary_long <- heb_long %>%
-  filter(tissue == "ovary", !is.na(padj))
-
-# per gene: count significant lineages, and split by direction
-ovary_scores <- ovary_long %>%
-  mutate(
-    sig       = padj <= 0.05,                      # was it significant in this lineage?
-    direction = case_when(                          # which haplotype won, only if significant
-      !sig ~ NA_character_,
-      log2FoldChange > 0 ~ "A",
-      log2FoldChange < 0 ~ "B"
-    )
-  ) %>%
-  group_by(Orthogroup) %>%
-  summarise(
-    n_tested = n(),                                 # how many lineages had a valid test (max 4)
-    n_sig    = sum(sig, na.rm = TRUE),               # THE SCORE: how many lineages significant (0-4)
-    n_A_sig  = sum(direction == "A", na.rm = TRUE),
-    n_B_sig  = sum(direction == "B", na.rm = TRUE),
-    .groups  = "drop"
-  )
-
-head(ovary_scores)
-table(ovary_scores$n_sig)   # how many genes fall at each score, 0-4
-#0    1    2    3    4 
-#2217  976  403  183   58 
-
-# legs:
-legs_long <- heb_long %>%
-  filter(tissue == "legs", !is.na(padj))
-
-legs_scores <- legs_long %>%
-  mutate(
-    sig       = padj <= 0.05,
-    direction = case_when(
-      !sig ~ NA_character_,
-      log2FoldChange > 0 ~ "A",
-      log2FoldChange < 0 ~ "B"
-    )
-  ) %>%
-  group_by(Orthogroup) %>%
-  summarise(
-    n_tested = n(),
-    n_sig    = sum(sig, na.rm = TRUE),
-    n_A_sig  = sum(direction == "A", na.rm = TRUE),
-    n_B_sig  = sum(direction == "B", na.rm = TRUE),
-    .groups  = "drop"
-  )
-
-head(legs_scores)
-table(legs_scores$n_sig)
-#0    1    2    3    4 
-#1935  757  275  112   45  
-
-
-# turns n_sig / n_A_sig / n_B_sig into a simple repeatability label
-label_repeatability <- function(scores) {
-  scores %>%
-    mutate(
-      concordance  = pmax(n_A_sig, n_B_sig) / n_sig,     # 1 = always agrees, 0.5 = coin flip
-      majority_dir = if_else(n_A_sig >= n_B_sig, "A", "B"),
-      label = case_when(
-        n_sig == 0                    ~ "not significant",
-        n_sig == 1                    ~ "too few to test",      # only one chance, can't judge repeatability
-        n_sig >= 2 & concordance == 1 ~ paste0("repeatable-", majority_dir),
-        TRUE                          ~ "flips direction"        # significant 2+ times, but disagrees
-      )
-    )
+## 1. Gene length per OG ----
+# featureCounts Length column = summed exon length of each gene
+get_og_lengths <- function(counts_df, sco_col) {
+  counts_df %>%
+    dplyr::select(Geneid, Length) %>%
+    dplyr::inner_join(sco %>% dplyr::select(Orthogroup, Geneid = dplyr::all_of(sco_col)),
+                      by = "Geneid") %>%
+    dplyr::select(Orthogroup, Length)
 }
 
-ovary_scores <- label_repeatability(ovary_scores)
-legs_scores  <- label_repeatability(legs_scores)
-
-head(ovary_scores)
-head(legs_scores)
-
-table(ovary_scores$label)
-table(legs_scores$label)
-
-# for each n_sig level (2, 3, 4), compare observed fully-agreeing genes
-# against what a fair coin flip would predict
-test_repeatability <- function(scores) {
-  scores %>%
-    filter(n_sig >= 2) %>%
-    group_by(n_sig) %>%
-    summarise(
-      n_genes         = n(),                          # genes tested this many times
-      n_fully_agree   = sum(concordance == 1),         # genes where A/B agreed every time
-      .groups = "drop"
-    ) %>%
-    mutate(
-      expected_p     = 2 * 0.5^n_sig,                  # chance of full agreement under a fair coin
-      expected_count = n_genes * expected_p,           # how many we'd expect by chance alone
-      fold           = n_fully_agree / expected_count  # how many-fold more than expected
-    ) %>%
-    rowwise() %>%
-    mutate(p_value = binom.test(n_fully_agree, n_genes, p = expected_p, alternative = "greater")$p.value) %>%
-    ungroup() %>%
-    mutate(q_value = p.adjust(p_value, method = "BH"))
-}
-
-ovary_test <- test_repeatability(ovary_scores)
-legs_test  <- test_repeatability(legs_scores)
-
-print(ovary_test)
-print(legs_test)
-
-
-# GO enrichment on the 26 always-A, all-4-ovaries genes --------------------
-
-library(clusterProfiler)
-
-# Build an OG-level GO table: map each lineage's prefixed term2gene table
-# (gene = "lineage|geneID") back to Orthogroup via the sco table, then pool
-# across lineages, so GO terms are attached to Orthogroup, not individual genes.
-map_lineage_to_og <- function(term2gene_px, sco_col_A, sco_col_B) {
-  tg <- term2gene_px %>% mutate(geneID = sub("^[a-z]+\\|", "", gene))  # strip lineage prefix
-  geneA_to_og <- setNames(sco$Orthogroup, gsub("\\.t\\d+$", "", sco[[sco_col_A]]))
-  geneB_to_og <- setNames(sco$Orthogroup, gsub("\\.t\\d+$", "", sco[[sco_col_B]]))
-  gene_to_og  <- c(geneA_to_og, geneB_to_og)
-  tg %>%
-    mutate(Orthogroup = gene_to_og[geneID]) %>%
-    filter(!is.na(Orthogroup)) %>%
-    select(term, Orthogroup) %>%
-    distinct()
-}
-
-og_term2gene <- bind_rows(
-  map_lineage_to_og(go_axg_px$term2gene, "axg_A1", "axg_A3_B"),
-  map_lineage_to_og(go_axp_px$term2gene, "axp_A1", "axp_B"),
-  map_lineage_to_og(go_axi_px$term2gene, "axi_A",  "axi_B1")
-) %>%
-  distinct() %>%
-  rename(gene = Orthogroup)   # enricher() expects a column literally named "gene"
-
-og_term2name <- bind_rows(go_axg_px$term2name, go_axp_px$term2name, go_axi_px$term2name) %>%
-  distinct()
-
-# Foreground: the 26 (n_sig==4) + 94 (n_sig==3) genes, all fully agreeing on A;
-# background: every OG actually tested in ovary
-foreground_ogs <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-A" & ovary_scores$n_sig >= 3]
-background_ogs <- ovary_scores$Orthogroup[ovary_scores$n_tested > 0]
-
-cat("Foreground:", length(foreground_ogs), " | Background:", length(background_ogs), "\n")
-
-go_result <- enricher(
-  gene          = foreground_ogs,
-  universe      = background_ogs,
-  TERM2GENE     = og_term2gene,
-  TERM2NAME     = og_term2name,
-  pvalueCutoff  = 0.05,
-  qvalueCutoff  = 0.2,
-  pAdjustMethod = "BH",
-  minGSSize     = 5,     # raised slightly now that foreground is 120 genes
-  maxGSSize     = 200
-)
-
-if (is.null(go_result) || nrow(go_result@result) == 0) {
-  cat("No enrichment results - likely too few genes for any term to reach significance.\n")
-} else {
-  print(go_result@result %>% arrange(p.adjust) %>% head(20))
-}
-
-## repeatable A has: regulation of reproductive process, follicle cell of egg chamber stalk formation, 
-# pole plasm protein localization, fusome organization, 
-
-
-# GO enrichment on repeatable-B ovary genes (n_sig >= 3) --------------------
-
-ovary_scores %>%
-  filter(label == "repeatable-B") %>%
-  dplyr::count(n_sig)
-
-# Foreground: genes repeatably B-biased, significant in 3 or 4 of the 4 ovaries;
-# background: every OG actually tested in ovary (same background as the A run,
-# for a fair comparison between the two results)
-foreground_ogs_B <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-B" & ovary_scores$n_sig >= 3]
-background_ogs    <- ovary_scores$Orthogroup[ovary_scores$n_tested > 0]
-
-cat("Foreground (B):", length(foreground_ogs_B), " | Background:", length(background_ogs), "\n")
-
-go_result_B <- enricher(
-  gene          = foreground_ogs_B,
-  universe      = background_ogs,
-  TERM2GENE     = og_term2gene,
-  TERM2NAME     = og_term2name,
-  pvalueCutoff  = 0.05,
-  qvalueCutoff  = 0.2,
-  pAdjustMethod = "BH",
-  minGSSize     = 5,
-  maxGSSize     = 200
-)
-
-if (is.null(go_result_B) || nrow(go_result_B@result) == 0) {
-  cat("No enrichment results - likely too few genes for any term to reach significance.\n")
-} else {
-  print(go_result_B@result %>% arrange(p.adjust) %>% head(20))
-}
-
-# results: ribosome stuff and phototransduction stuff
-
-
-# GO enrichment on repeatable-A and repeatable-B genes in LEGS --------------
-# Same logic as the ovary version. Assumes og_term2gene / og_term2name
-# already built (from go_repeatable_A_ovary_n4.R) and legs_scores exists
-
-
-# first check how the legs repeatable-A/B genes split by n_sig,
-# same as we did for ovary, so we know what we're pooling
-legs_scores %>% filter(label == "repeatable-A") %>% dplyr::count(n_sig)
-legs_scores %>% filter(label == "repeatable-B") %>% dplyr::count(n_sig)
-
-# background: every OG actually tested in legs
-background_ogs_legs <- legs_scores$Orthogroup[legs_scores$n_tested > 0]
-
-## Repeatable-A in legs 
-foreground_ogs_legs_A <- legs_scores$Orthogroup[legs_scores$label == "repeatable-A" & legs_scores$n_sig >= 3]
-cat("Foreground (legs, A):", length(foreground_ogs_legs_A),
-    " | Background:", length(background_ogs_legs), "\n")
-
-go_result_legs_A <- enricher(
-  gene          = foreground_ogs_legs_A,
-  universe      = background_ogs_legs,
-  TERM2GENE     = og_term2gene,
-  TERM2NAME     = og_term2name,
-  pvalueCutoff  = 0.05,
-  qvalueCutoff  = 0.2,
-  pAdjustMethod = "BH",
-  minGSSize     = 5,
-  maxGSSize     = 200
-)
-
-if (is.null(go_result_legs_A) || nrow(go_result_legs_A@result) == 0) {
-  cat("No enrichment results (legs, A) - likely too few genes.\n")
-} else {
-  print(go_result_legs_A@result %>% arrange(p.adjust) %>% head(20))
-}
-## random biochemical reactions and ribo
-
-## Repeatable-B in legs 
-
-foreground_ogs_legs_B <- legs_scores$Orthogroup[legs_scores$label == "repeatable-B" & legs_scores$n_sig >= 3]
-cat("Foreground (legs, B):", length(foreground_ogs_legs_B),
-    " | Background:", length(background_ogs_legs), "\n")
-
-go_result_legs_B <- enricher(
-  gene          = foreground_ogs_legs_B,
-  universe      = background_ogs_legs,
-  TERM2GENE     = og_term2gene,
-  TERM2NAME     = og_term2name,
-  pvalueCutoff  = 0.05,
-  qvalueCutoff  = 0.2,
-  pAdjustMethod = "BH",
-  minGSSize     = 5,
-  maxGSSize     = 200
-)
-
-if (is.null(go_result_legs_B) || nrow(go_result_legs_B@result) == 0) {
-  cat("No enrichment results (legs, B) - likely too few genes.\n")
-} else {
-  print(go_result_legs_B@result %>% arrange(p.adjust) %>% head(20))
-}
-
-## behavioural response and ribo 
-
-
-
-# Cross-tissue comparison: ovary vs legs repeatable-A/B ---------------------
-
-## 1. Gene-level overlap: is it the SAME genes repeatable in both tissues?
-
-# repeatable-A/B gene lists per tissue (n_sig >= 3, as used for GO above)
-ovary_A <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-A" & ovary_scores$n_sig >= 3]
-ovary_B <- ovary_scores$Orthogroup[ovary_scores$label == "repeatable-B" & ovary_scores$n_sig >= 3]
-legs_A  <- legs_scores$Orthogroup[legs_scores$label == "repeatable-A" & legs_scores$n_sig >= 3]
-legs_B  <- legs_scores$Orthogroup[legs_scores$label == "repeatable-B" & legs_scores$n_sig >= 3]
-
-cat("A-biased: shared in both tissues =", length(intersect(ovary_A, legs_A)),
-    " | ovary-only =", length(setdiff(ovary_A, legs_A)),
-    " | legs-only =",  length(setdiff(legs_A, ovary_A)), "\n")
-# A-biased: shared in both tissues = 25  | ovary-only = 95  | legs-only = 44 
-
-cat("B-biased: shared in both tissues =", length(intersect(ovary_B, legs_B)),
-    " | ovary-only =", length(setdiff(ovary_B, legs_B)),
-    " | legs-only =",  length(setdiff(legs_B, ovary_B)), "\n")
-# B-biased: shared in both tissues = 13  | ovary-only = 68  | legs-only = 30 
-
-
-# worth checking: does any gene flip direction between tissues?
-# (repeatable-A in ovary but repeatable-B in legs, or vice versa)
-cat("Flip A(ovary)->B(legs):", length(intersect(ovary_A, legs_B)), "\n")
-cat("Flip B(ovary)->A(legs):", length(intersect(ovary_B, legs_A)), "\n")
-
-
-## 2. GO comparison: same functional categories in both tissues, or different? --
-# shared background: OGs tested in EITHER tissue (fair common universe)
-background_both <- union(
-  ovary_scores$Orthogroup[ovary_scores$n_tested > 0],
-  legs_scores$Orthogroup[legs_scores$n_tested > 0]
-)
-
-groups <- list(
-  Ovary_A = ovary_A,
-  Ovary_B = ovary_B,
-  Legs_A  = legs_A,
-  Legs_B  = legs_B
-)
-
-cc_cross_tissue <- compareCluster(
-  geneClusters  = groups,
-  fun           = "enricher",
-  TERM2GENE     = og_term2gene,
-  TERM2NAME     = og_term2name,
-  universe      = background_both,
-  pvalueCutoff  = 0.05,
-  qvalueCutoff  = 0.2,
-  pAdjustMethod = "BH",
-  minGSSize     = 5,
-  maxGSSize     = 200
+og_len <- list(
+  axg_A = get_og_lengths(axg_A1_vcf_counts,    "axg_A1"),
+  axg_B = get_og_lengths(axg_B_vcf_counts,     "axg_A3_B"),
+  axp_A = get_og_lengths(axp_A1_vcf_counts,    "axp_A1"),
+  axp_B = get_og_lengths(axp_B_vcf_counts,     "axp_B"),
+  axi_A = get_og_lengths(axi_WB_A_vcf_counts,  "axi_A"),   # same reference for AXI-WB and AXI-PG
+  axi_B = get_og_lengths(axi_WB_B1_vcf_counts, "axi_B1")
 )
 
 
-dotplot(cc_cross_tissue, showCategory = 15) +
-  ggtitle("GO enrichment: repeatable A/B genes, ovary vs legs")
-
-View(cc_cross_tissue@compareClusterResult)
-## all ribo
-
-
-# 11. Correlate HEB magnitude with overall expression -----------------------------
-
-## Per-OG mean log2TPM across A and B
-expr_per_og <- gene_scatter_df %>%
-  mutate(mean_log2TPM = (log2TPM_A + log2TPM_B) / 2) %>%
-  # calculate mean log2TPM per population x tissue
-  group_by(Orthogroup, Population, Tissue) %>%
-  summarise(
-    mean_log2TPM = mean(mean_log2TPM),
-    log2TPM_A    = mean(log2TPM_A),
-    log2TPM_B    = mean(log2TPM_B),
-    .groups = "drop"
-  )
-
-expr_per_og
-
-## Join log2TPM values onto DESeq2 HEB results 
-heb_expr <- heb_raw %>%
-  left_join(pop_map, by = c("Population" = "deseq2_prefix")) %>%
-  inner_join(expr_per_og,
-             by = c("OG" = "Orthogroup", "Population.y" = "Population", "Tissue"))
-
-heb_expr
-colnames(heb_expr)
-table(heb_expr$Population, heb_expr$Tissue) 
-
-## Restrict to significant HEB genes, keep bias direction
-sig_ogs_dir <- heb_raw %>%
-  filter(!is.na(padj), padj < 0.05) %>%
-  mutate(Direction = if_else(log2FoldChange > 0, "A_biased", "B_biased")) %>%
-  select(OG, Population, Tissue, Direction) %>%
-  distinct()
-
-heb_expr_sig <- heb_expr %>%
-  inner_join(sig_ogs_dir, by = c("OG", "Population", "Tissue"))
-
-colnames(heb_expr_sig)
-dim(heb_expr_sig) #4129
-table(heb_expr_sig$Population.y, heb_expr_sig$Direction) # only significant genes retained
-
-## Helper to format p-values for display
-rmat_pval_full <- function(p) {
-  if (is.na(p)) return("NA")
-  if (p == 0) return("< 2.2e-16") 
-  if (p < 0.0001) {
-    formatC(p, format = "e", digits = 2)   # e.g. "3.21e-08"
-  } else {
-    formatC(p, format = "f", digits = 4)   # e.g. "0.0021"
-  }
+## 2. TPM per sample for A and B homoeologs ----
+# TPM is scaled within each sample across all A + B homoeologs (common OGs only)
+make_tpm <- function(tissue_mat, len_A, len_B, hap_A, population, tissue) {
+  tissue_mat %>%
+    as.data.frame() %>%
+    tibble::rownames_to_column("Orthogroup") %>%
+    # one row per OG x sample x haplotype
+    tidyr::pivot_longer(-Orthogroup, names_to = "col", values_to = "count") %>%
+    dplyr::mutate(sample    = str_remove(col, "_[^_]+$"),                         # AXG-AB-L-1_A1 -> AXG-AB-L-1
+                  haplotype = if_else(str_detect(col, paste0("_", hap_A, "$")), "A", "B")) %>%
+    # add gene length for each haplotype
+    dplyr::left_join(dplyr::bind_rows(dplyr::mutate(len_A, haplotype = "A"),
+                                      dplyr::mutate(len_B, haplotype = "B")),
+                     by = c("Orthogroup", "haplotype")) %>%
+    # reads per kb, then scale so each sample sums to 1 million
+    dplyr::group_by(sample) %>%
+    dplyr::mutate(rpk = count / (Length / 1e3),
+                  TPM = rpk / sum(rpk, na.rm = TRUE) * 1e6) %>%
+    dplyr::ungroup() %>%
+    # back to one row per OG x sample, with A and B side by side
+    dplyr::select(Orthogroup, sample, haplotype, TPM) %>%
+    tidyr::pivot_wider(names_from = haplotype, values_from = TPM, names_prefix = "TPM_") %>%
+    dplyr::mutate(log2TPM_A  = log2(TPM_A + 1),
+                  log2TPM_B  = log2(TPM_B + 1),
+                  Population = population,
+                  Tissue     = tissue)
 }
 
-## Precompute Spearman stats for all significant HEB genes, per pop x tissue
-cor_all <- heb_expr_sig %>%
-  group_by(Population.y, Tissue) %>%
-  summarise(
-    rho = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
-    n   = n(),
+tpm_df <- dplyr::bind_rows(
+  make_tpm(axg_mats$legs,     og_len$axg_A, og_len$axg_B, "A1", "AXG",    "Legs"),
+  make_tpm(axg_mats$ovary,    og_len$axg_A, og_len$axg_B, "A1", "AXG",    "Ovary"),
+  make_tpm(axp_WB_mats$legs,  og_len$axp_A, og_len$axp_B, "A1", "AXP",    "Legs"),
+  make_tpm(axp_WB_mats$ovary, og_len$axp_A, og_len$axp_B, "A1", "AXP",    "Ovary"),
+  make_tpm(axi_WB_mats$legs,  og_len$axi_A, og_len$axi_B, "A",  "AXI-WB", "Legs"),
+  make_tpm(axi_WB_mats$ovary, og_len$axi_A, og_len$axi_B, "A",  "AXI-WB", "Ovary"),
+  make_tpm(axi_PG_mats$legs,  og_len$axi_A, og_len$axi_B, "A",  "AXI-PG", "Legs"),
+  make_tpm(axi_PG_mats$ovary, og_len$axi_A, og_len$axi_B, "A",  "AXI-PG", "Ovary")
+)
+
+
+## 3. Mean expression per OG ----
+# average replicates, then average A and B = overall expression level
+expr_per_og <- tpm_df %>%
+  dplyr::group_by(Orthogroup, Population, Tissue) %>%
+  dplyr::summarise(log2TPM_A = mean(log2TPM_A),
+                   log2TPM_B = mean(log2TPM_B),
+                   .groups   = "drop") %>%
+  dplyr::mutate(mean_log2TPM = (log2TPM_A + log2TPM_B) / 2)
+
+
+## 4. HEB calls from DESeq2 ----
+# direction comes from standardise_dominance(), same calls as the rest of the script
+heb_calls <- purrr::imap_dfr(
+  list(`AXG|Legs`    = axg_vcf_legs,    `AXG|Ovary`    = axg_vcf_ovary,
+       `AXP|Legs`    = axp_WB_vcf_legs, `AXP|Ovary`    = axp_WB_vcf_ovary,
+       `AXI-WB|Legs` = axi_WB_vcf_legs, `AXI-WB|Ovary` = axi_WB_vcf_ovary,
+       `AXI-PG|Legs` = axi_PG_vcf_legs, `AXI-PG|Ovary` = axi_PG_vcf_ovary),
+  ~ .x$res_df %>%
+    standardise_dominance() %>%
+    dplyr::transmute(Orthogroup, log2FoldChange, padj, dominance,
+                     Population = str_extract(.y, "^[^|]+"),    # text before "|"
+                     Tissue     = str_extract(.y, "[^|]+$"))    # text after "|"
+)
+
+
+## 5. Join expression onto significant HEB genes ----
+heb_expr <- heb_calls %>%
+  dplyr::inner_join(expr_per_og, by = c("Orthogroup", "Population", "Tissue")) %>%
+  dplyr::filter(dominance != "Nondominant") %>%                  # significant HEB only
+  dplyr::mutate(Direction     = if_else(dominance == "A_dominant", "A-biased", "B-biased"),
+                HEB_magnitude = abs(log2FoldChange),
+                Population    = factor(Population, levels = pop_levels))
+
+# sanity check: number of HEB genes per population x tissue x direction
+dplyr::count(heb_expr, Population, Tissue, Direction)
+
+## 6. Spearman correlation per population x tissue x direction ----
+cor_by_dir <- heb_expr %>%
+  dplyr::group_by(Population, Tissue, Direction) %>%
+  dplyr::summarise(
+    rho = cor(mean_log2TPM, HEB_magnitude, method = "spearman"),
+    p   = suppressWarnings(cor.test(mean_log2TPM, HEB_magnitude, method = "spearman")$p.value),
+    n   = dplyr::n(),
     .groups = "drop"
   ) %>%
-  rowwise() %>%
-  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p), ", n = ", n)) %>%
-  ungroup()
-
-print(cor_all)
-
-## Precompute Spearman stats, split by bias direction, per pop x tissue
-cor_by_dir <- heb_expr_sig %>%
-  group_by(Population.y, Tissue, Direction) %>%
-  summarise(
-    rho = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
-    p   = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
-    n   = n(),
-    .groups = "drop"
-  ) %>%
-  rowwise() %>%
-  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p), ", n = ", n)) %>%
-  ungroup() %>%
-  mutate(label_vjust = if_else(Direction == "A_biased", 1.5, 3))
+  dplyr::mutate(
+    p_adj = p.adjust(p, method = "BH"),                           # correct across all 16 tests
+    label = paste0("rho = ", round(rho, 2), ", Padj = ", format.pval(p_adj, digits = 2)),
+    vjust = if_else(Direction == "A-biased", 1.5, 3)              # stack A and B labels
+  )
 
 print(cor_by_dir)
 
-## Correlation between HEB genes and HEB expression levels
-p_heb_expr_all <- ggplot(heb_expr_sig, aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
-  geom_point(alpha = 0.15, size = 0.6) +
-  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
-  geom_text(data = cor_all, aes(x = -Inf, y = Inf, label = label),
-            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
-            inherit.aes = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       title = "HEB magnitude vs HEB expression level") +
-  theme_bw()
 
-p_heb_expr_all
+## 7. Plot ----
 
-## Coloured by HEB direction
-p_heb_expr_bydir <- ggplot(heb_expr_sig, aes(x = mean_log2TPM, y = abs(log2FoldChange), color = Direction)) +
-  geom_point(alpha = 0.15, size = 0.6) +
-  geom_smooth(method = "lm", se = TRUE, linewidth = 0.7) +
-  geom_text(data = cor_by_dir, aes(x = -Inf, y = Inf, label = label, color = Direction, vjust = label_vjust),
-            hjust = -0.1, size = 3,
-            inherit.aes = FALSE, show.legend = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  scale_color_manual(values = c(A_biased = "steelblue", B_biased = "darkorange")) +
-  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       color = "Bias direction",
-       title = "HEB magnitude vs HEB expression level") +
-  theme_bw()
+### Shared plot settings (used for both plots) ----
+y_max <- ceiling(max(heb_expr$HEB_magnitude, na.rm = TRUE))
 
-p_heb_expr_bydir
+expr_plot_style <- list(
+  facet_grid(Tissue ~ Population),
+  scale_y_continuous(breaks = seq(0, 50, by = 2)),               # y ticks every 2
+  coord_cartesian(ylim = c(0, y_max), expand = FALSE),           # y = 0 sits on the x axis
+  labs(x = expression("Expression level (mean " * log[2] * "TPM of A and B)"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)")),
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))),
+  theme_bw(base_size = 12),
+  theme(legend.position  = "right",
+        legend.title = element_text(face = "bold"),
+        legend.key       = element_rect(fill = NA, colour = NA), # no grey box behind keys
+        strip.background = element_blank(),
+        strip.text       = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
+)
 
-## A biased genes only
-p_heb_expr_Abiased <- ggplot(heb_expr_sig %>% filter(Direction == "A_biased"),
-                             aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
-  geom_point(alpha = 0.15, size = 0.6, color = "steelblue") +
-  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
-  geom_text(data = cor_by_dir %>% filter(Direction == "A_biased"),
-            aes(x = -Inf, y = Inf, label = label),
-            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
-            inherit.aes = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       title = "A-biased gene magnitude vs HEB expression level") +
-  theme_bw()
+p_heb_expr <- ggplot(heb_expr, aes(mean_log2TPM, HEB_magnitude, colour = Direction)) +
+  geom_point(alpha = 0.25, size = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 0.8,         # trend per direction
+              fill = "grey90", alpha = 0.5, show.legend = FALSE) +
+  geom_text(data = cor_by_dir,
+            aes(x = -Inf, y = Inf, label = label, vjust = vjust),
+            hjust = -0.05, size = 3.2, show.legend = FALSE) +
+  scale_colour_manual(values = dir_cols, name = "HEB") +
+  expr_plot_style
 
-p_heb_expr_Abiased
-
-## B biased genes only
-p_heb_expr_Bbiased <- ggplot(heb_expr_sig %>% filter(Direction == "B_biased"),
-                             aes(x = mean_log2TPM, y = abs(log2FoldChange))) +
-  geom_point(alpha = 0.15, size = 0.6, color = "darkorange") +
-  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
-  geom_text(data = cor_by_dir %>% filter(Direction == "B_biased"),
-            aes(x = -Inf, y = Inf, label = label),
-            hjust = -0.1, vjust = 1.5, size = 3, color = "black",
-            inherit.aes = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  labs(x = expression("HEB expression level (mean of " * log[2] * "TPM"[A] * " and " * log[2] * "TPM"[B] * ")"),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       title = "B-biased gene magnitude vs HEB expression level") +
-  theme_bw()
-
-p_heb_expr_Bbiased
+p_heb_expr
 
 
-## Save
-outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
-
-ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_allgenes.png"), p_heb_expr_all, width = 12, height = 7, dpi = 300)
-ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_byDirection.png"), p_heb_expr_bydir, width = 12, height = 7, dpi = 300)
-ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_Abiased.png"), p_heb_expr_Abiased, width = 12, height = 7, dpi = 300)
-ggsave(file.path(outdir, "HEBmag_vs_HEBexpression_Bbiased.png"), p_heb_expr_Bbiased, width = 12, height = 7, dpi = 300)
-
-write_tsv(cor_all,    file.path(outdir, "correlation_HEBmag_vs_expression_allgenes.tsv"))
-write_tsv(cor_by_dir, file.path(outdir, "correlation_HEBmag_vs_expression_byDirection.tsv"))
+## 8. Save ----
+ggsave(file.path(OUT_EXPR, "HEB_magnitude_vs_expression.pdf"), p_heb_expr,
+       device = cairo_pdf, width = 12, height = 7)
+readr::write_csv(cor_by_dir, file.path(OUT_EXPR, "HEB_magnitude_vs_expression_spearman.csv"))
 
 
+## 9. All tested genes (control for statistical power) ----
+# Among significant genes only, lowly expressed genes need a large |log2FC| to be called
+# significant, so a negative trend is partly built in. Using all tested genes removes that bias.
 
-# HEB log2FC vs expression of all genes -----------------------------------
+heb_expr_all <- heb_calls %>%
+  dplyr::filter(!is.na(log2FoldChange)) %>%                       # all genes DESeq2 tested
+  dplyr::inner_join(expr_per_og, by = c("Orthogroup", "Population", "Tissue")) %>%
+  dplyr::mutate(Direction = dplyr::case_when(dominance == "A_dominant" ~ "A-biased",
+                                             dominance == "B_dominant" ~ "B-biased",
+                                             TRUE                      ~ "Unbiased"),
+                Direction     = factor(Direction, levels = c("Unbiased", "A-biased", "B-biased")),
+                HEB_magnitude = abs(log2FoldChange),
+                Population    = factor(Population, levels = pop_levels))
 
-## Precompute Spearman stats, all tested genes (no significance filter), per pop x tissue
-cor_all_genes <- heb_expr_tagged %>%
-  group_by(Population.y, Tissue) %>%
-  summarise(
-    rho    = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$estimate,
-    p      = suppressWarnings(cor.test(mean_log2TPM, abs(log2FoldChange), method = "spearman"))$p.value,
-    n      = n(),
-    n_heb  = sum(HEB_status == "Significant HEB"),
+### Spearman per population x tissue (all genes together) ----
+cor_all_genes <- heb_expr_all %>%
+  dplyr::group_by(Population, Tissue) %>%
+  dplyr::summarise(
+    rho  = cor(mean_log2TPM, HEB_magnitude, method = "spearman"),
+    p    = suppressWarnings(cor.test(mean_log2TPM, HEB_magnitude, method = "spearman")$p.value),
+    n    = dplyr::n(),
+    n_A  = sum(Direction == "A-biased"),
+    n_B  = sum(Direction == "B-biased"),
     .groups = "drop"
   ) %>%
-  rowwise() %>%
-  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p),
-                        "\nn total = ", n, ", n HEB = ", n_heb)) %>%
-  ungroup()
+  dplyr::mutate(p_adj = p.adjust(p, method = "BH"),
+                label = paste0("rho = ", round(rho, 2), ", P = ", format.pval(p_adj, digits = 2),
+                               "\nn total orthologs = ", n,
+                               "\nn A-biased = ", n_A, ", n B-biased = ", n_B))
 
 print(cor_all_genes)
 
-## Tag each gene as significant HEB or not, for coloring
-
-heb_expr_tagged <- heb_expr %>%
-  mutate(HEB_status = if_else(!is.na(padj) & padj < 0.05, "Significant HEB", "Not significant"))
-
-## HEB magnitude vs expression, all tested genes, coloured by significance -
-p_heb_expr_alltested <- ggplot(heb_expr_tagged, aes(x = mean_log2TPM, y = abs(log2FoldChange), color = HEB_status)) +
-  geom_point(alpha = 0.15, size = 0.5) +
-  geom_smooth(method = "lm", color = "red", se = TRUE, linewidth = 0.7) +
+### Plot ----
+p_heb_expr_all <- ggplot(heb_expr_all, aes(mean_log2TPM, HEB_magnitude)) +
+  # unbiased genes behind, biased genes on top
+  geom_point(data = dplyr::filter(heb_expr_all, Direction == "Unbiased"),
+             aes(colour = Direction), alpha = 0.3, size = 0.5) +
+  geom_point(data = dplyr::filter(heb_expr_all, Direction != "Unbiased"),
+             aes(colour = Direction), alpha = 0.4, size = 0.7) +
+  # one trend line through all genes
+  geom_smooth(method = "lm", colour = "black", se = TRUE, linewidth = 0.8,
+              fill = "grey70", alpha = 0.5, show.legend = FALSE) +
+  # stats label top left of each panel
   geom_text(data = cor_all_genes, aes(x = -Inf, y = Inf, label = label),
-            hjust = -0.1, vjust = 1.3, size = 3, color = "black",
-            inherit.aes = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  scale_color_manual(values = c("Significant HEB" = "firebrick", "Not significant" = "grey70")) +
-  labs(x = expression("Overall expression level (average of A and B subgenome " * log[2] * "TPM)"),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       color = "HEB status",
-       title = "HEB magnitude vs overall subgenome expression level") +
-  theme_bw()
+            hjust = -0.05, vjust = 1.2, size = 3.2, lineheight = 0.9) +
+  facet_grid(Tissue ~ Population) +
+  scale_colour_manual(values = c("Unbiased" = "grey80", dir_cols), name = "HEB") +
+  scale_y_continuous(breaks = seq(0, 50, by = 2)) +
+  coord_cartesian(ylim = c(0, ceiling(max(heb_expr_all$HEB_magnitude, na.rm = TRUE))),
+                  expand = FALSE) +                               # y = 0 on the x axis
+  labs(x = expression("Expression level (mean " * log[2] * "TPM of A and B)"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)")) +
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))) +
+  theme_bw(base_size = 12) +
+  theme(legend.position  = "right",
+        legend.title = element_text(face = "bold"),
+        legend.key       = element_rect(fill = NA, colour = NA),
+        strip.background = element_blank(),
+        strip.text       = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
 
-p_heb_expr_alltested
+p_heb_expr_all
 
-## Save
-outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
-
-ggsave(file.path(outdir, "HEBmag_vs_subgenome_expression.png"), p_heb_expr_alltested, width = 14, height = 7, dpi = 300)
-write_tsv(cor_all_genes, file.path(outdir, "correlation_HEBmag_vs_subgenome_expression.tsv"))
-
+### Save ----
+ggsave(file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes.pdf"), p_heb_expr_all,
+       device = cairo_pdf, width = 12, height = 7)
+readr::write_csv(cor_all_genes, file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes_spearman.csv"))
 
 
-## Tag each gene as significant HEB or not, for coloring ---------------------
 
-heb_expr_basemean_tagged <- heb_expr_basemean %>%
-  mutate(HEB_status = if_else(!is.na(padj) & padj < 0.05, "Significant HEB", "Not significant"))
+## 7. Plot ----
+library(ggtext)
 
-## Precompute Spearman stats, all tested genes, plus counts of HEB vs total --
+### Format adjusted P for labels (HTML for ggtext) ----
+fmt_p <- function(p) {
+  e <- floor(log10(p))
+  m <- p / 10^e
+  dplyr::case_when(
+    p < 2.2e-16 ~ "&lt; 2.2 × 10<sup>−16</sup>",
+    p < 0.001   ~ paste0("= ", sprintf("%.1f", m), " × 10<sup>", sub("-", "−", e), "</sup>"),
+    TRUE        ~ paste0("= ", sprintf("%.3f", p))
+  )
+}
 
-cor_basemean <- heb_expr_basemean_tagged %>%
-  group_by(Population.y, Tissue) %>%
-  summarise(
-    rho   = suppressWarnings(cor.test(log2_baseMean, abs(log2FoldChange), method = "spearman"))$estimate,
-    p     = suppressWarnings(cor.test(log2_baseMean, abs(log2FoldChange), method = "spearman"))$p.value,
-    n     = n(),
-    n_heb = sum(HEB_status == "Significant HEB"),
+### Shared plot settings (used for both plots) ----
+y_max <- ceiling(max(heb_expr$HEB_magnitude, na.rm = TRUE))
+
+expr_plot_style <- list(
+  facet_grid(Tissue ~ Population),
+  scale_y_continuous(breaks = seq(0, 50, by = 2)),               # y ticks every 2
+  coord_cartesian(ylim = c(0, y_max), expand = FALSE),           # y = 0 sits on the x axis
+  labs(x = expression("Expression level (mean " * log[2] * "TPM of A and B)"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)")),
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))),
+  theme_bw(base_size = 12),
+  theme(legend.position  = "right",
+        legend.title     = element_text(face = "bold"),
+        legend.key       = element_rect(fill = NA, colour = NA), # no grey box behind keys
+        strip.background = element_blank(),
+        strip.text       = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
+)
+
+### Labels: one per panel, A line in blue, B line in orange ----
+cor_by_dir_lab <- cor_by_dir %>%
+  dplyr::arrange(Direction) %>%
+  dplyr::mutate(line = paste0("<span style='color:", dir_cols[as.character(Direction)], "'>",
+                              "ρ = ", sprintf("%.2f", rho),
+                              ", <i>P</i><sub>adj</sub> ", fmt_p(p_adj), "</span>")) %>%
+  dplyr::group_by(Population, Tissue) %>%
+  dplyr::summarise(label = paste(line, collapse = "<br>"), .groups = "drop")
+
+### Plot (significant HEB genes) ----
+p_heb_expr <- ggplot(heb_expr, aes(mean_log2TPM, HEB_magnitude, colour = Direction)) +
+  geom_point(alpha = 0.25, size = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 0.8,         # trend per direction
+              fill = "grey80", alpha = 0.5, show.legend = FALSE) +
+  geom_richtext(data = cor_by_dir_lab, aes(x = -Inf, y = Inf, label = label),
+                hjust = 0, vjust = 1, size = 3.2, fill = NA, label.colour = NA,
+                inherit.aes = FALSE) +
+  scale_colour_manual(values = dir_cols, name = "HEB") +
+  expr_plot_style
+
+p_heb_expr
+
+
+## 8. Save ----
+ggsave(file.path(OUT_EXPR, "HEB_magnitude_vs_expression.pdf"), p_heb_expr,
+       device = cairo_pdf, width = 12, height = 7)
+readr::write_csv(cor_by_dir, file.path(OUT_EXPR, "HEB_magnitude_vs_expression_spearman.csv"))
+
+
+## 9. All tested genes (control for statistical power) ----
+# Among significant genes only, lowly expressed genes need a large |log2FC| to be called
+# significant, so a negative trend is partly built in. Using all tested genes removes that bias.
+
+heb_expr_all <- heb_calls %>%
+  dplyr::filter(!is.na(log2FoldChange)) %>%                       # all genes DESeq2 tested
+  dplyr::inner_join(expr_per_og, by = c("Orthogroup", "Population", "Tissue")) %>%
+  dplyr::mutate(Direction = dplyr::case_when(dominance == "A_dominant" ~ "A-biased",
+                                             dominance == "B_dominant" ~ "B-biased",
+                                             TRUE                      ~ "Unbiased"),
+                Direction     = factor(Direction, levels = c("Unbiased", "A-biased", "B-biased")),
+                HEB_magnitude = abs(log2FoldChange),
+                Population    = factor(Population, levels = pop_levels))
+
+### Spearman per population x tissue (all genes together) ----
+cor_all_genes <- heb_expr_all %>%
+  dplyr::group_by(Population, Tissue) %>%
+  dplyr::summarise(
+    rho  = cor(mean_log2TPM, HEB_magnitude, method = "spearman"),
+    p    = suppressWarnings(cor.test(mean_log2TPM, HEB_magnitude, method = "spearman")$p.value),
+    n    = dplyr::n(),
+    n_A  = sum(Direction == "A-biased"),
+    n_B  = sum(Direction == "B-biased"),
     .groups = "drop"
   ) %>%
-  rowwise() %>%
-  mutate(label = paste0("rho = ", round(rho, 2), ", p = ", rmat_pval_full(p),
-                        "\nn total = ", n, ", n HEB = ", n_heb)) %>%
-  ungroup()
+  dplyr::mutate(p_adj = p.adjust(p, method = "BH"),
+                label = paste0("ρ = ", sprintf("%.2f", rho),
+                               ", <i>P</i><sub>adj</sub> ", fmt_p(p_adj),
+                               "<br>n total orthologs = ", n,
+                               "<br>n A-biased = ", n_A, ", n B-biased = ", n_B))
 
-print(cor_basemean)
+print(cor_all_genes)
 
-## HEB magnitude vs DESeq2-normalized expression, coloured by significance ---
+### Plot ----
+p_heb_expr_all <- ggplot(heb_expr_all, aes(mean_log2TPM, HEB_magnitude)) +
+  # unbiased genes behind, biased genes on top
+  geom_point(data = dplyr::filter(heb_expr_all, Direction == "Unbiased"),
+             aes(colour = Direction), alpha = 0.3, size = 0.5) +
+  geom_point(data = dplyr::filter(heb_expr_all, Direction != "Unbiased"),
+             aes(colour = Direction), alpha = 0.4, size = 0.7) +
+  # one trend line through all genes
+  geom_smooth(method = "lm", colour = "black", se = TRUE, linewidth = 0.8,
+              fill = "grey70", alpha = 0.5, show.legend = FALSE) +
+  # stats label top left of each panel
+  geom_richtext(data = cor_all_genes, aes(x = -Inf, y = Inf, label = label),
+                hjust = 0, vjust = 1, size = 3.2, fill = NA, label.colour = NA,
+                lineheight = 1.1, inherit.aes = FALSE) +
+  facet_grid(Tissue ~ Population) +
+  scale_colour_manual(values = c("Unbiased" = "grey80", dir_cols), name = "HEB") +
+  scale_y_continuous(breaks = seq(0, 50, by = 2)) +
+  coord_cartesian(ylim = c(0, ceiling(max(heb_expr_all$HEB_magnitude, na.rm = TRUE))),
+                  expand = FALSE) +                               # y = 0 on the x axis
+  labs(x = expression("Expression level (mean " * log[2] * "TPM of A and B)"),
+       y = expression("HEB magnitude (|" * log[2] * "FC|)")) +
+  guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))) +
+  theme_bw(base_size = 12) +
+  theme(legend.position  = "right",
+        legend.title     = element_text(face = "bold"),
+        legend.key       = element_rect(fill = NA, colour = NA),
+        strip.background = element_blank(),
+        strip.text       = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
 
-p_heb_basemean <- ggplot(heb_expr_basemean_tagged, aes(x = log2_baseMean, y = abs(log2FoldChange), color = HEB_status)) +
-  geom_point(alpha = 0.15, size = 0.5) +
-  geom_smooth(aes(group = 1), method = "lm", color = "black", se = TRUE, linewidth = 0.7) +
-  geom_text(data = cor_basemean, aes(x = -Inf, y = Inf, label = label),
-            hjust = -0.1, vjust = 1.3, size = 3, color = "black",
-            inherit.aes = FALSE) +
-  facet_grid(Tissue ~ Population.y) +
-  scale_color_manual(values = c("Significant HEB" = "firebrick", "Not significant" = "grey70")) +
-  labs(x = expression(log[2]("DESeq2 baseMean + 1")),
-       y = expression("HEB magnitude (|" * log[2] * "FC|)"),
-       color = "HEB status",
-       title = "HEB magnitude vs DESeq2-normalized expression level") +
-  theme_bw()
+p_heb_expr_all
 
-p_heb_basemean
-
-
-
-
-
-
-
+### Save ----
+ggsave(file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes.pdf"), p_heb_expr_all,
+       device = cairo_pdf, width = 12, height = 7)
+readr::write_csv(cor_all_genes, file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes_spearman.csv"))
 
 

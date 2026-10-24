@@ -1059,5 +1059,119 @@ p_ma_all
 ggsave(file.path(OUT_TRIAL, "axi_PG_MA_3x2.pdf"), p_ma_all, width = 12, height = 15)
 
 
+# Mapping statistics AXI-PG ----
+# Needs: OUT_TRIAL, and featureCounts tables counts_star_A/B1, counts_eagle_ngi_A/B1,
+# counts_eagle_vcf_A/B1 loaded (see "Load counts" section of the mapping trial script)
+
+library(tidyverse)
+
+## Read mapping stats from bash ----
+map_stats <- read_tsv(file.path(OUT_TRIAL, "axi_PG_mapping_stats.tsv")) %>%
+  mutate(tissue = if_else(str_detect(sample, "-L-"), "Legs", "Ovary"))
+
+## Read pairs counted on genes (featureCounts) ----
+# featureCounts was run with -p but without --countReadPairs, so it counted reads.
+# Divide by 2 to get read pairs (-B keeps only pairs with both mates mapped).
+gene_count_sums <- function(df, method, hap) {
+  sample_cols <- grep("^AXI-PG-", colnames(df), value = TRUE)
+  tibble(sample     = sample_cols,
+         method     = method,
+         haplotype  = hap,
+         gene_pairs = colSums(df[, sample_cols], na.rm = TRUE) / 2)
+}
+
+gene_sums <- bind_rows(
+  gene_count_sums(counts_star_A,       "star",      "A"),
+  gene_count_sums(counts_star_B1,      "star",      "B1"),
+  gene_count_sums(counts_eagle_ngi_A,  "eagle_ngi", "A"),
+  gene_count_sums(counts_eagle_ngi_B1, "eagle_ngi", "B1"),
+  gene_count_sums(counts_eagle_vcf_A,  "eagle_vcf", "A"),
+  gene_count_sums(counts_eagle_vcf_B1, "eagle_vcf", "B1")
+)
+
+## Percentages of total input and alignment ratios ----
+map_stats <- map_stats %>%
+  left_join(gene_sums, by = c("sample", "method", "haplotype")) %>%
+  mutate(
+    pct_assigned  = 100 * assigned_pairs / input_pairs,   # % of input kept in BAM
+    pct_to_genes  = 100 * gene_pairs     / input_pairs,   # % of input counted on genes
+    sec_pri_ratio = secondary_aln / primary_aln,          # ambiguity of mapping
+    sup_pri_ratio = supplementary_aln / primary_aln       # split/chimeric alignments
+  )
+
+## Per sample, A and B1 side by side ----
+map_per_sample <- map_stats %>%
+  select(sample, tissue, method, haplotype, input_pairs,
+         assigned_pairs, pct_assigned, gene_pairs, pct_to_genes,
+         primary_aln, secondary_aln, supplementary_aln, sec_pri_ratio, sup_pri_ratio) %>%
+  pivot_wider(names_from  = haplotype,
+              values_from = c(assigned_pairs, pct_assigned, gene_pairs, pct_to_genes,
+                              primary_aln, secondary_aln, supplementary_aln,
+                              sec_pri_ratio, sup_pri_ratio)) %>%
+  mutate(
+    A_share = assigned_pairs_A / (assigned_pairs_A + assigned_pairs_B1),
+    method  = factor(method, levels = c("star", "eagle_ngi", "eagle_vcf"))
+  ) %>%
+  arrange(tissue, sample, method)
+
+map_per_sample <- map_per_sample %>%
+  mutate(sec_pri_AvsB = sec_pri_ratio_A / sec_pri_ratio_B1)
+
+map_per_sample %>%
+  group_by(tissue, method) %>%
+  summarise(sec_pri_AvsB = sprintf("%.2f (%.2f–%.2f)",
+                                   median(sec_pri_AvsB), min(sec_pri_AvsB), max(sec_pri_AvsB)),
+            .groups = "drop")
+
+## Median (range) per method and tissue ----
+
+# Format helpers
+med_range_M   <- function(x) sprintf("%.2f (%.2f–%.2f)", median(x) / 1e6, min(x) / 1e6, max(x) / 1e6)
+med_range_pct <- function(x) sprintf("%.1f (%.1f–%.1f)", median(x), min(x), max(x))
+med_range_3   <- function(x) sprintf("%.3f (%.3f–%.3f)", median(x), min(x), max(x))
+
+map_summary <- map_per_sample %>%
+  group_by(tissue, method) %>%
+  summarise(
+    n_samples             = n(),
+    input_M               = med_range_M(input_pairs),
+    assigned_A_M          = med_range_M(assigned_pairs_A),
+    assigned_B_M          = med_range_M(assigned_pairs_B1),
+    pct_assigned_A        = med_range_pct(pct_assigned_A),
+    pct_assigned_B        = med_range_pct(pct_assigned_B1),
+    homoeolog_A_M         = med_range_M(gene_pairs_A),
+    homoeolog_B_M         = med_range_M(gene_pairs_B1),
+    pct_homoeolog_A       = med_range_pct(pct_to_genes_A),
+    pct_homoeolog_B       = med_range_pct(pct_to_genes_B1),
+    A_share               = med_range_3(A_share),
+    sec_pri_ratio_A       = med_range_3(sec_pri_ratio_A),
+    sec_pri_ratio_B       = med_range_3(sec_pri_ratio_B1),
+    sup_pri_ratio_A       = med_range_3(sup_pri_ratio_A),
+    sup_pri_ratio_B       = med_range_3(sup_pri_ratio_B1),
+    .groups = "drop"
+  ) %>%
+  arrange(tissue, method)
+
+## Round per-sample table for display ----
+map_per_sample <- map_per_sample %>%
+  mutate(across(starts_with("pct_"),     ~ round(.x, 1)),
+         across(starts_with("sec_pri_"), ~ round(.x, 3)),
+         across(starts_with("sup_pri_"), ~ round(.x, 3)),
+         A_share = round(A_share, 3))
+
+print(map_per_sample, width = Inf)
+print(map_summary,    width = Inf)
+
+## Save ----
+write_csv(map_per_sample, file.path(OUT_TRIAL, "axi_PG_mapping_stats_per_sample.csv"))
+write_csv(map_summary,    file.path(OUT_TRIAL, "axi_PG_mapping_stats_summary.csv"))
+
+
+
+
+
+
+
+
 
 

@@ -808,7 +808,10 @@ cor.test(heb_div_2000$tn93_distance, heb_div_2000$dN_dS, method = "spearman") #l
 
 
 
-# m_glmm_15 all genes HEB -------------------------------------------------
+# HEB magnitude with ALL GENES --------------------------------------------
+
+
+# m_glmm_15 ------------------------------------------------------
 
 dir.create("model_15", recursive = TRUE, showWarnings = FALSE)
 
@@ -856,8 +859,10 @@ check_model(m_glmm_15)
 dev.off()
 
 res_15 <- simulateResiduals(fittedModel = m_glmm_15)
+pdf("model_15/residuals_m_glmm_15.pdf", width = 10, height = 15)
 plotResiduals(res_15, form = heb_all$Population)
 plotResiduals(res_15, form = heb_all$Tissue)
+dev.off()
 
 
 # emmeans / pairwise comparisons -- m_glmm_dir_7 (Population x Tissue + direction, dispformula) --
@@ -1330,10 +1335,6 @@ ggsave("model_17/forest_plot_contrasts.png", fig_forest_17, width = 9, height = 
 
 
 
-
-
-
-
 # m_glmm_18 ------------------------------------------------------------------
 # all genes, dN only, HEB_mag > 1 subset
 
@@ -1772,7 +1773,1133 @@ check_model(m_glmm_21)
 dev.off()
 
 
+# m_glmm_22 ---------------------------------------------------------------
 
+
+# All 2-way interactions (drop Population:Tissue:direction)
+m_glmm_22 <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                       Population:Tissue + Population:direction + Tissue:direction +
+                       log2(baseMean) + (1 | OG),
+                     dispformula = ~ Population * Tissue,
+                     family = Gamma(link = "log"), data = heb_all)
+
+summary(m_glmm_22)
+Anova(m_glmm_22)
+AIC(m_glmm_22)
+BIC(m_glmm_22)
+
+
+# m_glmm_23 ---------------------------------------------------------------
+
+
+dir.create("model_23", recursive = TRUE, showWarnings = FALSE)
+head(heb_all)
+
+
+# Drop Tissue:direction
+m_glmm_23 <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                       Population:Tissue + Population:direction +
+                       log2(baseMean) + (1 | OG),
+                     dispformula = ~ Population * Tissue,
+                     family = Gamma(link = "log"), data = heb_all)
+
+summary(m_glmm_23)
+Anova(m_glmm_23)
+AIC(m_glmm_23)
+BIC(m_glmm_23)
+
+check_collinearity(m_glmm_23)
+pdf("model_23/diagnostics_m_glmm_23.pdf", width = 10, height = 15)
+check_model(m_glmm_23)
+dev.off()
+
+res_23 <- simulateResiduals(fittedModel = m_glmm_23)
+pdf("model_23/residuals_m_glmm_23.pdf", width = 10, height = 15)
+plotResiduals(res_23, form = heb_all$Population)
+plotResiduals(res_23, form = heb_all$Tissue)
+dev.off()
+
+
+## emmeans / pairwise comparisons -- m_glmm_23 --------------------------------
+# Population x Tissue + Population x direction, dispformula ~ Population*Tissue
+# Note: marginal emmeans (a) average over interacting terms, so emmeans will warn
+# "Results may be misleading due to involvement in interactions". Interpret (b) first.
+
+### a. Marginal emmeans (averaged over interactions) ---------------------------
+
+em_population_23 <- emmeans(m_glmm_23, ~ Population, type = "response")
+em_population_23
+pairs(em_population_23, adjust = "tukey")
+
+em_tissue_23 <- emmeans(m_glmm_23, ~ Tissue, type = "response")
+em_tissue_23
+pairs(em_tissue_23)
+
+em_direction_23 <- emmeans(m_glmm_23, ~ direction, type = "response")
+em_direction_23
+pairs(em_direction_23)
+
+write_csv(as.data.frame(pairs(em_population_23, adjust = "tukey")), "model_23/contrasts_population.csv")
+write_csv(as.data.frame(pairs(em_tissue_23)), "model_23/contrasts_tissue.csv")
+write_csv(as.data.frame(pairs(em_direction_23)), "model_23/contrasts_direction.csv")
+
+
+### b. Interaction emmeans -------------------------------------------------
+
+#### Population x Tissue ----
+
+# Population | Tissue (populations compared within each tissue)
+em_pop_by_tissue_23 <- emmeans(m_glmm_23, specs = pairwise ~ Population | Tissue,
+                               type = "response", infer = TRUE)
+em_pop_by_tissue_23$emmeans
+em_pop_by_tissue_23$contrasts
+
+# Tissue | Population (legs vs ovary within each population)
+em_tissue_by_pop_23 <- emmeans(m_glmm_23, specs = pairwise ~ Tissue | Population,
+                               type = "response", infer = TRUE)
+em_tissue_by_pop_23$emmeans
+em_tissue_by_pop_23$contrasts
+
+# Interaction contrasts: does the legs/ovary ratio differ between populations?
+int_pop_tissue_23 <- pairs(em_tissue_by_pop_23$contrasts, by = NULL, adjust = "BH")
+int_pop_tissue_23
+
+write_csv(as.data.frame(em_pop_by_tissue_23$contrasts), "model_23/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_23$contrasts), "model_23/contrasts_tissue_by_pop.csv")
+write_csv(as.data.frame(int_pop_tissue_23),             "model_23/interaction_contrasts_pop_x_tissue.csv")
+
+#### Population x direction ----
+
+# Population | direction (populations compared within A-biased and within B-biased genes)
+em_pop_by_dir_23 <- emmeans(m_glmm_23, specs = pairwise ~ Population | direction,
+                            type = "response", infer = TRUE)
+em_pop_by_dir_23$emmeans
+em_pop_by_dir_23$contrasts
+
+# direction | Population (A vs B within each population)
+em_dir_by_pop_23 <- emmeans(m_glmm_23, specs = pairwise ~ direction | Population,
+                            type = "response", infer = TRUE)
+em_dir_by_pop_23$emmeans
+em_dir_by_pop_23$contrasts
+
+# same A vs B tests, BH corrected across the 4 populations
+dir_by_pop_BH_23 <- test(em_dir_by_pop_23$contrasts, by = NULL, adjust = "BH")
+dir_by_pop_BH_23
+
+# Interaction contrasts: does the A/B ratio differ between populations?
+int_pop_dir_23 <- pairs(em_dir_by_pop_23$contrasts, by = NULL, adjust = "BH")
+int_pop_dir_23
+
+write_csv(as.data.frame(em_pop_by_dir_23$contrasts), "model_23/contrasts_pop_by_direction.csv")
+write_csv(as.data.frame(em_dir_by_pop_23$contrasts), "model_23/contrasts_direction_by_pop.csv")
+write_csv(as.data.frame(dir_by_pop_BH_23),           "model_23/contrasts_direction_by_pop_BH.csv")
+write_csv(as.data.frame(int_pop_dir_23),             "model_23/interaction_contrasts_pop_x_direction.csv")
+
+
+### c. Coefficient and estimated-means plots
+
+# Coefficient plot
+fig_coef_23 <- sjPlot::plot_model(m_glmm_23, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_23
+ggsave("model_23/m_glmm_23_coefficients.png", fig_coef_23, width = 8, height = 6, dpi = 300)
+
+# Estimated means: Population x Tissue
+em_int_df_23 <- as.data.frame(emmeans(m_glmm_23, ~ Population * Tissue, type = "response"))
+
+fig_poptissue_23 <- ggplot(heb_all, aes(x = Population, y = all_genes_HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_23, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_23
+#ggsave("model_23/estimated_means_pop_by_tissue.png", fig_poptissue_23, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_pt_23 <- ggplot(em_int_df_23, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), all genes", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pt_23
+ggsave("model_23/interaction_plot_pop_x_tissue.png", fig_interaction_pt_23, width = 7, height = 4, dpi = 300)
+
+# Estimated means: Population x direction
+em_pd_df_23 <- as.data.frame(em_dir_by_pop_23$emmeans)
+
+fig_popdir_23 <- ggplot(heb_all, aes(x = Population, y = all_genes_HEB_mag, colour = direction)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_pd_df_23, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = direction),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), all genes") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_popdir_23
+#ggsave("model_23/estimated_means_pop_by_direction.png", fig_popdir_23, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x direction
+fig_interaction_pd_23 <- ggplot(em_pd_df_23, aes(x = Population, y = response, colour = direction, group = direction)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), all genes", colour = "Direction") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pd_23
+ggsave("model_23/interaction_plot_pop_x_direction.png", fig_interaction_pd_23, width = 7, height = 4, dpi = 300)
+
+
+### e. ICC and R2 (latent scale, accounts for dispersion model) 
+
+v_re_23  <- as.numeric(VarCorr(m_glmm_23)$cond$OG)                 # OG variance
+v_fix_23 <- var(predict(m_glmm_23, type = "link", re.form = NA))   # fixed effects variance
+v_res_23 <- mean(trigamma(1 / predict(m_glmm_23, type = "disp")^2)) # residual variance
+
+icc_r2_23 <- tibble::tibble(
+  ICC_adjusted   = v_re_23 / (v_re_23 + v_res_23),
+  R2_marginal    = v_fix_23 / (v_fix_23 + v_re_23 + v_res_23),
+  R2_conditional = (v_fix_23 + v_re_23) / (v_fix_23 + v_re_23 + v_res_23)
+)
+icc_r2_23
+write_csv(icc_r2_23, "model_23/icc_r2.csv")
+
+
+## Forest plot of pairwise contrasts -------------------------------------------
+
+## 1. Build contrast tables (CI + p-value together via summary(infer=c(TRUE,TRUE)))
+
+pop_marg_23 <- as.data.frame(summary(pairs(em_population_23), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Population (marginal)")
+
+tissue_marg_23 <- as.data.frame(summary(pairs(em_tissue_23), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Tissue (marginal)")
+
+dir_marg_23 <- as.data.frame(summary(pairs(em_direction_23), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Direction (marginal)")
+
+pop_by_tissue_23 <- as.data.frame(summary(em_pop_by_tissue_23$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", Tissue))
+
+tissue_by_pop_23 <- as.data.frame(summary(em_tissue_by_pop_23$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Tissue | ", Population))
+
+pop_by_dir_23 <- as.data.frame(summary(em_pop_by_dir_23$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", direction))
+
+dir_by_pop_23 <- as.data.frame(summary(em_dir_by_pop_23$contrasts, infer = c(TRUE, TRUE),
+                                       by = NULL, adjust = "BH")) %>%
+  dplyr::mutate(Comparison_type = paste0("Direction | ", Population))
+
+
+##  Combine, attach significance 
+
+forest_df_23 <- bind_rows(
+  dplyr::mutate(pop_marg_23,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_marg_23,   dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_marg_23,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_tissue_23, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_by_pop_23, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_dir_23,    dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_by_pop_23,    dplyr::across(dplyr::everything(), as.character))
+) %>%
+  dplyr::mutate(dplyr::across(c(ratio, asymp.LCL, asymp.UCL, p.value), as.numeric),
+                sig = case_when(p.value < 0.001 ~ "***",
+                                p.value < 0.01  ~ "**",
+                                p.value < 0.05  ~ "*",
+                                TRUE ~ "ns"))
+
+## Build simplified labels 
+
+forest_df_23 <- forest_df_23 %>%
+  dplyr::mutate(
+    g1 = str_trim(str_split_fixed(contrast, " / ", 2)[,1]),
+    g2 = str_trim(str_split_fixed(contrast, " / ", 2)[,2]),
+    # the grouping variable for each block (NA for marginal contrasts)
+    by = dplyr::coalesce(
+      if ("Tissue"     %in% names(.)) Tissue     else NA_character_,
+      if ("Population" %in% names(.)) Population else NA_character_,
+      if ("direction"  %in% names(.)) direction  else NA_character_
+    ),
+    label = if_else(is.na(by),
+                    paste0(g1, " vs ", g2),
+                    paste0(g1, "_", by, " vs ", g2, "_", by)),
+    group_order = case_when(
+      Comparison_type == "Population (marginal)"         ~ 1,
+      Comparison_type == "Tissue (marginal)"             ~ 2,
+      Comparison_type == "Direction (marginal)"          ~ 3,
+      str_detect(Comparison_type, "^Population \\| (legs|ovary)") ~ 4,
+      str_starts(Comparison_type, "Tissue \\|")          ~ 5,
+      str_detect(Comparison_type, "^Population \\| [AB]_biased")  ~ 6,
+      str_starts(Comparison_type, "Direction \\|")       ~ 7,
+      TRUE ~ 8
+    )
+  ) %>%
+  arrange(group_order, Comparison_type, desc(ratio)) %>%
+  dplyr::mutate(label = forcats::fct_inorder(label))
+
+#write_csv(forest_df_23, "model_23/all_contrasts_forest_table.csv")
+
+## Plot 
+
+fig_forest_23 <- ggplot(forest_df_23,
+                        aes(x = ratio, y = label, colour = sig != "ns")) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL)) +
+  geom_text(aes(label = sig, x = asymp.UCL), hjust = -0.3, size = 3.5, colour = "black") +
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  scale_y_discrete(limits = rev(levels(forest_df_23$label))) +   # keep block order top-to-bottom
+  scale_x_log10(breaks = c(0.8, 0.9, 1, 1.1, 1.2, 1.3),
+                expand = expansion(mult = c(0.02, 0.08))) +   # room for the stars
+  labs(x = "Ratio (log scale)", y = NULL,
+       title = "Pairwise contrasts: HEB magnitude (m_glmm_23)") +
+  theme_bw(base_size = 11)
+fig_forest_23
+
+ggsave("model_23/forest_plot_contrasts.pdf", fig_forest_23, width = 9, height = 12, dpi = 300)
+
+
+
+# m_glmm_24 ---------------------------------------------------------------
+# all genes, final m_glmm_23 structure + scale(dN)
+
+dir.create("model_24", recursive = TRUE, showWarnings = FALSE)
+
+# heb_all_dn = heb_all joined to dN/dS (built in m_glmm_17 section)
+heb_all_dn$Population <- factor(as.character(heb_all_dn$Population), levels = POP_ORDER)
+dim(heb_all_dn)
+heb_all_dn %>% dplyr::count(Population, Tissue, direction)
+
+# Model
+m_glmm_24 <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                       Population:Tissue + Population:direction +
+                       scale(dN) + log2(baseMean) + (1 | OG),
+                     dispformula = ~ Population * Tissue,
+                     family = Gamma(link = "log"), data = heb_all_dn)
+
+summary(m_glmm_24)
+Anova(m_glmm_24)
+AIC(m_glmm_24)
+BIC(m_glmm_24)
+
+# Model diagnostics
+check_collinearity(m_glmm_24)
+pdf("model_24/diagnostics_m_glmm_24.pdf", width = 10, height = 15)
+check_model(m_glmm_24)
+plot(check_predictions(m_glmm_24)) + scale_x_log10()
+dev.off()
+
+res_24 <- simulateResiduals(fittedModel = m_glmm_24)
+pdf("model_24/residuals_m_glmm_24.pdf", width = 10, height = 15)
+plotResiduals(res_24)
+plotResiduals(res_24, form = heb_all_dn$Population)
+plotResiduals(res_24, form = heb_all_dn$Tissue)
+dev.off()
+
+
+## emmeans / pairwise comparisons -- m_glmm_24 --------------------------------
+# Population x Tissue + Population x direction, dispformula ~ Population*Tissue
+# Note: marginal emmeans (a) average over interacting terms, so emmeans will warn
+# "Results may be misleading due to involvement in interactions". Interpret (b) first.
+
+### a. Marginal emmeans (averaged over interactions) ---------------------------
+
+em_population_24 <- emmeans(m_glmm_24, ~ Population, type = "response")
+em_population_24
+pairs(em_population_24, adjust = "tukey")
+
+em_tissue_24 <- emmeans(m_glmm_24, ~ Tissue, type = "response")
+em_tissue_24
+pairs(em_tissue_24)
+
+em_direction_24 <- emmeans(m_glmm_24, ~ direction, type = "response")
+em_direction_24
+pairs(em_direction_24)
+
+write_csv(as.data.frame(pairs(em_population_24, adjust = "tukey")), "model_24/contrasts_population.csv")
+write_csv(as.data.frame(pairs(em_tissue_24)), "model_24/contrasts_tissue.csv")
+write_csv(as.data.frame(pairs(em_direction_24)), "model_24/contrasts_direction.csv")
+
+
+### b. Interaction emmeans -------------------------------------------------
+
+#### Population x Tissue ----
+
+# Population | Tissue (populations compared within each tissue)
+em_pop_by_tissue_24 <- emmeans(m_glmm_24, specs = pairwise ~ Population | Tissue,
+                               type = "response", infer = TRUE)
+em_pop_by_tissue_24$emmeans
+em_pop_by_tissue_24$contrasts
+
+# Tissue | Population (legs vs ovary within each population)
+em_tissue_by_pop_24 <- emmeans(m_glmm_24, specs = pairwise ~ Tissue | Population,
+                               type = "response", infer = TRUE)
+em_tissue_by_pop_24$emmeans
+em_tissue_by_pop_24$contrasts
+
+# Interaction contrasts: does the legs/ovary ratio differ between populations?
+int_pop_tissue_24 <- pairs(em_tissue_by_pop_24$contrasts, by = NULL, adjust = "BH")
+int_pop_tissue_24
+
+write_csv(as.data.frame(em_pop_by_tissue_24$contrasts), "model_24/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_24$contrasts), "model_24/contrasts_tissue_by_pop.csv")
+write_csv(as.data.frame(int_pop_tissue_24),             "model_24/interaction_contrasts_pop_x_tissue.csv")
+
+#### Population x direction ----
+
+# Population | direction (populations compared within A-biased and within B-biased genes)
+em_pop_by_dir_24 <- emmeans(m_glmm_24, specs = pairwise ~ Population | direction,
+                            type = "response", infer = TRUE)
+em_pop_by_dir_24$emmeans
+em_pop_by_dir_24$contrasts
+
+# direction | Population (A vs B within each population)
+em_dir_by_pop_24 <- emmeans(m_glmm_24, specs = pairwise ~ direction | Population,
+                            type = "response", infer = TRUE)
+em_dir_by_pop_24$emmeans
+em_dir_by_pop_24$contrasts
+
+# same A vs B tests, BH corrected across the 4 populations
+dir_by_pop_BH_24 <- test(em_dir_by_pop_24$contrasts, by = NULL, adjust = "BH")
+dir_by_pop_BH_24
+
+# Interaction contrasts: does the A/B ratio differ between populations?
+int_pop_dir_24 <- pairs(em_dir_by_pop_24$contrasts, by = NULL, adjust = "BH")
+int_pop_dir_24
+
+write_csv(as.data.frame(em_pop_by_dir_24$contrasts), "model_24/contrasts_pop_by_direction.csv")
+write_csv(as.data.frame(em_dir_by_pop_24$contrasts), "model_24/contrasts_direction_by_pop.csv")
+write_csv(as.data.frame(dir_by_pop_BH_24),           "model_24/contrasts_direction_by_pop_BH.csv")
+write_csv(as.data.frame(int_pop_dir_24),             "model_24/interaction_contrasts_pop_x_direction.csv")
+
+
+### c. Coefficient and estimated-means plots --------------------------------
+
+# Coefficient plot
+fig_coef_24 <- sjPlot::plot_model(m_glmm_24, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_24
+ggsave("model_24/m_glmm_24_coefficients.png", fig_coef_24, width = 8, height = 6, dpi = 300)
+
+# Estimated means: Population x Tissue
+em_int_df_24 <- as.data.frame(emmeans(m_glmm_24, ~ Population * Tissue, type = "response"))
+
+fig_poptissue_24 <- ggplot(heb_all_dn, aes(x = Population, y = all_genes_HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_24, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_24
+#ggsave("model_24/estimated_means_pop_by_tissue.png", fig_poptissue_24, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_pt_24 <- ggplot(em_int_df_24, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pt_24
+ggsave("model_24/interaction_plot_pop_x_tissue.png", fig_interaction_pt_24, width = 7, height = 4, dpi = 300)
+
+# Estimated means: Population x direction
+em_pd_df_24 <- as.data.frame(em_dir_by_pop_24$emmeans)
+
+fig_popdir_24 <- ggplot(heb_all_dn, aes(x = Population, y = all_genes_HEB_mag, colour = direction)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_pd_df_24, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = direction),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_popdir_24
+#ggsave("model_24/estimated_means_pop_by_direction.png", fig_popdir_24, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x direction
+fig_interaction_pd_24 <- ggplot(em_pd_df_24, aes(x = Population, y = response, colour = direction, group = direction)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "Direction") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pd_24
+ggsave("model_24/interaction_plot_pop_x_direction.png", fig_interaction_pd_24, width = 7, height = 4, dpi = 300)
+
+
+
+### d. Continuous predictor effect: dN ---------------------------------------
+
+## Helper: format P values for plot labels ----
+format_pval_full <- function(p) {
+  if (is.na(p)) return("NA")
+  if (p < 2.2e-16) return("< 2.2e-16")
+  if (p < 0.0001) return(formatC(p, format = "e", digits = 2))   # e.g. 3.21e-08
+  formatC(p, format = "f", digits = 4)                           # e.g. 0.0021
+}
+
+pred_dN_24 <- ggpredict(m_glmm_24, terms = "dN [all]")
+
+coef_dN_24 <- fixef(m_glmm_24)$cond["scale(dN)"]
+ci_dN_24   <- confint(m_glmm_24, parm = "scale(dN)")
+# exp(coef) = multiplicative change in HEB magnitude per 1 SD increase in dN
+label_dN_24 <- glue("\u03B2 (scaled) = {round(coef_dN_24, 3)} (\u00D7{round(exp(coef_dN_24), 3)} per SD)\n95% CI [{round(ci_dN_24[1],3)}, {round(ci_dN_24[2],3)}]\n\u03C7\u00B2(1) = {round(anova_24['scale(dN)','Chisq'],2)}, P = {format_pval_full(anova_24['scale(dN)','Pr(>Chisq)'])}")
+
+fig_dN_24 <- ggplot() +
+  geom_point(data = heb_all_dn, aes(x = dN, y = all_genes_HEB_mag), alpha = 0.15, size = 0.8, colour = "grey50") +
+  geom_line(data = pred_dN_24, aes(x = x, y = predicted), colour = "#4472C4", linewidth = 0.9) +
+  geom_ribbon(data = pred_dN_24, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#4472C4") +
+  annotate("text", x = Inf, y = Inf, label = label_dN_24, hjust = 1.05, vjust = 1.1,
+           size = 3.4, fontface = "italic", lineheight = 0.9) +
+  labs(x = "dN", y = "HEB magnitude (|log2FC|), all genes",
+       title = "Effect of dN on HEB magnitude, all genes") +
+  theme_bw(base_size = 12)
+fig_dN_24
+ggsave("model_24/predicted_HEB_vs_dN.png", fig_dN_24, width = 7, height = 5, dpi = 300)
+
+
+### e. ICC and R2 (latent scale, accounts for dispersion model) --------------
+
+v_re_24  <- as.numeric(VarCorr(m_glmm_24)$cond$OG)                 # OG variance
+v_fix_24 <- var(predict(m_glmm_24, type = "link", re.form = NA))   # fixed effects variance
+v_res_24 <- mean(trigamma(1 / predict(m_glmm_24, type = "disp")^2)) # residual variance
+
+icc_r2_24 <- tibble::tibble(
+  ICC_adjusted   = v_re_24 / (v_re_24 + v_res_24),
+  R2_marginal    = v_fix_24 / (v_fix_24 + v_re_24 + v_res_24),
+  R2_conditional = (v_fix_24 + v_re_24) / (v_fix_24 + v_re_24 + v_res_24)
+)
+icc_r2_24
+write_csv(icc_r2_24, "model_24/icc_r2.csv")
+
+
+# Forest plot of pairwise contrasts -------------------------------------------
+
+## 1. Build contrast tables (CI + p-value together via summary(infer=c(TRUE,TRUE)))
+
+pop_marg_24 <- as.data.frame(summary(pairs(em_population_24), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Population (marginal)")
+
+tissue_marg_24 <- as.data.frame(summary(pairs(em_tissue_24), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Tissue (marginal)")
+
+dir_marg_24 <- as.data.frame(summary(pairs(em_direction_24), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Direction (marginal)")
+
+pop_by_tissue_24 <- as.data.frame(summary(em_pop_by_tissue_24$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", Tissue))
+
+tissue_by_pop_24 <- as.data.frame(summary(em_tissue_by_pop_24$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Tissue | ", Population))
+
+pop_by_dir_24 <- as.data.frame(summary(em_pop_by_dir_24$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", direction))
+
+dir_by_pop_24 <- as.data.frame(summary(em_dir_by_pop_24$contrasts, infer = c(TRUE, TRUE),
+                                       by = NULL, adjust = "BH")) %>%
+  dplyr::mutate(Comparison_type = paste0("Direction | ", Population))
+
+## 2. Combine, attach significance --------------------------------------------
+
+forest_df_24 <- bind_rows(
+  dplyr::mutate(pop_marg_24,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_marg_24,   dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_marg_24,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_tissue_24, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_by_pop_24, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_dir_24,    dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_by_pop_24,    dplyr::across(dplyr::everything(), as.character))
+) %>%
+  dplyr::mutate(dplyr::across(c(ratio, asymp.LCL, asymp.UCL, p.value), as.numeric),
+                sig = case_when(p.value < 0.001 ~ "***",
+                                p.value < 0.01  ~ "**",
+                                p.value < 0.05  ~ "*",
+                                TRUE ~ "ns"))
+
+## 3. Build simplified labels --------------------------------------------
+
+forest_df_24 <- forest_df_24 %>%
+  dplyr::mutate(
+    g1 = str_trim(str_split_fixed(contrast, " / ", 2)[,1]),
+    g2 = str_trim(str_split_fixed(contrast, " / ", 2)[,2]),
+    # the grouping variable for each block (NA for marginal contrasts)
+    by = dplyr::coalesce(
+      if ("Tissue"     %in% names(.)) Tissue     else NA_character_,
+      if ("Population" %in% names(.)) Population else NA_character_,
+      if ("direction"  %in% names(.)) direction  else NA_character_
+    ),
+    label = if_else(is.na(by),
+                    paste0(g1, " vs ", g2),
+                    paste0(g1, "_", by, " vs ", g2, "_", by)),
+    group_order = case_when(
+      Comparison_type == "Population (marginal)"         ~ 1,
+      Comparison_type == "Tissue (marginal)"             ~ 2,
+      Comparison_type == "Direction (marginal)"          ~ 3,
+      str_detect(Comparison_type, "^Population \\| (legs|ovary)") ~ 4,
+      str_starts(Comparison_type, "Tissue \\|")          ~ 5,
+      str_detect(Comparison_type, "^Population \\| [AB]_biased")  ~ 6,
+      str_starts(Comparison_type, "Direction \\|")       ~ 7,
+      TRUE ~ 8
+    )
+  ) %>%
+  arrange(group_order, Comparison_type, desc(ratio)) %>%
+  dplyr::mutate(label = forcats::fct_inorder(label))
+
+write_csv(forest_df_24, "model_24/all_contrasts_forest_table.csv")
+
+## 4. Plot ----------------------------------------------------------------
+
+## Forest plot with labelled blocks (m_glmm_24) ----
+nice <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB",
+          legs = "Legs", ovary = "Ovary", A_biased = "A-biased", B_biased = "B-biased")
+
+block_levels <- c("Population", "Tissue", "Direction",
+                  "Population\nin legs", "Population\nin ovary",
+                  "Legs vs ovary\nwithin population",
+                  "Population\nA-biased genes", "Population\nB-biased genes",
+                  "A- vs B-biased\nwithin population")
+
+forest_plot_df_24 <- forest_df_24 %>%
+  dplyr::mutate(
+    # block heading shown on the left
+    block = dplyr::case_when(
+      group_order == 1 ~ "Population",
+      group_order == 2 ~ "Tissue",
+      group_order == 3 ~ "Direction",
+      group_order == 4 & by == "legs"     ~ "Population\nin legs",
+      group_order == 4 & by == "ovary"    ~ "Population\nin ovary",
+      group_order == 5 ~ "Legs vs ovary\nwithin population",
+      group_order == 6 & by == "A_biased" ~ "Population\nA-biased genes",
+      group_order == 6 & by == "B_biased" ~ "Population\nB-biased genes",
+      group_order == 7 ~ "A- vs B-biased\nwithin population"
+    ),
+    block = factor(block, levels = block_levels),
+    # short row label: population name when the block is "X vs Y within population"
+    row_lab = dplyr::case_when(
+      group_order %in% c(5, 7) ~ dplyr::recode(by, !!!nice),
+      TRUE ~ paste(dplyr::recode(g1, !!!nice), "vs", dplyr::recode(g2, !!!nice))
+    ),
+    # unique y id per block (same label can appear in several blocks)
+    y_id = paste(block, row_lab, sep = "___")
+  ) %>%
+  dplyr::arrange(block, dplyr::desc(ratio)) %>%
+  dplyr::mutate(y_id = factor(y_id, levels = rev(unique(y_id))))
+
+fig_forest_24 <- ggplot(forest_plot_df_24, aes(x = ratio, y = y_id, colour = sig != "ns")) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL), size = 0.3) +
+  geom_text(aes(label = sig, x = asymp.UCL), hjust = -0.3, size = 3.2, colour = "black") +
+  facet_grid(block ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_y_discrete(labels = function(x) sub(".*___", "", x)) +   # drop the block prefix
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  scale_x_log10(breaks = c(0.8, 0.9, 1, 1.1, 1.2, 1.3),
+                expand = expansion(mult = c(0.02, 0.08))) +
+  labs(x = "Ratio (log scale)", y = NULL) +
+  theme_bw(base_size = 11) +
+  theme(strip.placement    = "outside",                          # headings left of row labels
+        strip.text.y.left  = element_text(angle = 0, hjust = 1, face = "bold", size = 9),
+        strip.background   = element_blank(),
+        panel.spacing.y    = unit(4, "pt"),
+        panel.grid.minor   = element_blank())
+
+fig_forest_24
+ggsave("model_24/forest_plot_contrasts.pdf", fig_forest_24, device = cairo_pdf, width = 8, height = 11)
+
+# Pairwise contrasts table for Excel ----------------------------------------
+nice <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB",
+          legs = "Legs", ovary = "Ovary", A_biased = "A-biased", B_biased = "B-biased")
+
+## Main contrasts (from forest_df_24) ----
+main_tbl_24 <- forest_df_24 %>%
+  dplyr::mutate(
+    Comparison = dplyr::case_when(
+      group_order == 1 ~ "Population",
+      group_order == 2 ~ "Tissue",
+      group_order == 3 ~ "Direction",
+      group_order == 4 ~ "Population within tissue",
+      group_order == 5 ~ "Tissue within population",
+      group_order == 6 ~ "Population within direction",
+      group_order == 7 ~ "Direction within population"
+    ),
+    `Pairwise contrast` = paste(dplyr::recode(g1, !!!nice), "vs", dplyr::recode(g2, !!!nice)),
+    Group      = ifelse(is.na(by), "All", dplyr::recode(by, !!!nice)),
+    Adjustment = dplyr::case_when(group_order %in% c(1, 4, 6) ~ "Tukey",
+                                  group_order == 7            ~ "BH",
+                                  TRUE                        ~ "None (single contrast)"),
+    SE      = as.numeric(SE),
+    z.ratio = as.numeric(z.ratio)
+  )
+
+## A/B ratio between populations (Population x direction interaction) ----
+int_dir_tbl_24 <- as.data.frame(int_pop_dir_24) %>%
+  dplyr::mutate(
+    p1 = str_match(contrast, "^\\(A_biased / B_biased (\\S+)\\)")[, 2],
+    p2 = str_match(contrast, "\\(A_biased / B_biased (\\S+)\\)$")[, 2],
+    Comparison          = "A/B ratio between populations",
+    `Pairwise contrast` = paste(dplyr::recode(p1, !!!nice), "vs", dplyr::recode(p2, !!!nice)),
+    Group      = "All",
+    Adjustment = "BH"
+  )
+
+## Legs/ovary ratio between populations (Population x Tissue interaction) ----
+int_tis_tbl_24 <- as.data.frame(int_pop_tissue_24) %>%
+  dplyr::mutate(
+    p1 = str_match(contrast, "^\\(legs / ovary (\\S+)\\)")[, 2],
+    p2 = str_match(contrast, "\\(legs / ovary (\\S+)\\)$")[, 2],
+    Comparison          = "Legs/ovary ratio between populations",
+    `Pairwise contrast` = paste(dplyr::recode(p1, !!!nice), "vs", dplyr::recode(p2, !!!nice)),
+    Group      = "All",
+    Adjustment = "BH"
+  )
+
+## Combine and format ----
+contrasts_excel_24 <- dplyr::bind_rows(
+  dplyr::select(main_tbl_24,    Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment),
+  dplyr::select(int_tis_tbl_24, Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment),
+  dplyr::select(int_dir_tbl_24, Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment)
+) %>%
+  dplyr::transmute(
+    Comparison, `Pairwise contrast`, Group,
+    Ratio          = round(ratio, 3),
+    SE             = round(SE, 3),
+    `Z ratio`      = round(z.ratio, 2),
+    `P (adjusted)` = p.value,                      # exact P values
+    Adjustment,
+    Significant    = ifelse(p.value < 0.05, "Yes", "No")
+  )
+
+contrasts_excel_24
+writexl::write_xlsx(contrasts_excel_24, "model_24/m24_pairwise_contrasts.xlsx")
+
+
+
+m_glmm_24_ln <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                          Population:Tissue + Population:direction +
+                          scale(dN) + log2(baseMean) + (1 | OG),
+                        dispformula = ~ Population * Tissue,
+                        family = lognormal(link = "log"), data = heb_all_dn)
+Anova(m_glmm_24_ln)
+testDispersion(simulateResiduals(m_glmm_24_ln))
+
+
+# m_glmm_25 ---------------------------------------------------------------
+# same formula as m_glmm_24 (incl. scale(dN)), HEB_mag > 1 subset
+
+dir.create("model_25", recursive = TRUE, showWarnings = FALSE)
+
+# Subset dN dataset to strongly biased orthologs (|log2FC| > 1, i.e. > 2-fold A vs B)
+heb_all_dn_high <- heb_all_dn %>% dplyr::filter(all_genes_HEB_mag > 1)
+heb_all_dn_high$Population <- factor(as.character(heb_all_dn_high$Population), levels = POP_ORDER)
+
+dim(heb_all_dn_high)
+heb_all_dn_high$OG %>% unique %>% length
+heb_all_dn_high %>% dplyr::count(Population, Tissue, direction)
+
+# Model
+m_glmm_25 <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                       Population:Tissue + Population:direction +
+                       scale(dN) + log2(baseMean) + (1 | OG),
+                     dispformula = ~ Population * Tissue,
+                     family = Gamma(link = "log"), data = heb_all_dn_high)
+
+summary(m_glmm_25)
+Anova(m_glmm_25)
+AIC(m_glmm_25)
+BIC(m_glmm_25)
+
+# Model diagnostics
+check_collinearity(m_glmm_25)
+pdf("model_25/diagnostics_m_glmm_25.pdf", width = 10, height = 15)
+check_model(m_glmm_25)
+dev.off()
+
+res_25 <- simulateResiduals(fittedModel = m_glmm_25)
+pdf("model_25/residuals_m_glmm_25.pdf", width = 10, height = 15)
+plotResiduals(res_25, form = heb_all_dn_high$Population)
+plotResiduals(res_25, form = heb_all_dn_high$Tissue)
+plot(res_25)                              # QQ + residual vs predicted
+dev.off()
+
+testDispersion(res_25)
+testOutliers(res_25, type = "bootstrap")
+
+
+## emmeans / pairwise comparisons -- m_glmm_25 --------------------------------
+# Population x Tissue + Population x direction, dispformula ~ Population*Tissue
+# Note: marginal emmeans (a) average over interacting terms, so emmeans will warn
+# "Results may be misleading due to involvement in interactions". Interpret (b) first.
+
+### a. Marginal emmeans (averaged over interactions) ---------------------------
+
+em_population_25 <- emmeans(m_glmm_25, ~ Population, type = "response")
+em_population_25
+pairs(em_population_25, adjust = "tukey")
+
+em_tissue_25 <- emmeans(m_glmm_25, ~ Tissue, type = "response")
+em_tissue_25
+pairs(em_tissue_25)
+
+em_direction_25 <- emmeans(m_glmm_25, ~ direction, type = "response")
+em_direction_25
+pairs(em_direction_25)
+
+write_csv(as.data.frame(pairs(em_population_25, adjust = "tukey")), "model_25/contrasts_population.csv")
+write_csv(as.data.frame(pairs(em_tissue_25)), "model_25/contrasts_tissue.csv")
+write_csv(as.data.frame(pairs(em_direction_25)), "model_25/contrasts_direction.csv")
+
+
+### b. Interaction emmeans -------------------------------------------------
+
+#### Population x Tissue ----
+
+# Population | Tissue (populations compared within each tissue)
+em_pop_by_tissue_25 <- emmeans(m_glmm_25, specs = pairwise ~ Population | Tissue,
+                               type = "response", infer = TRUE)
+em_pop_by_tissue_25$emmeans
+em_pop_by_tissue_25$contrasts
+
+# Tissue | Population (legs vs ovary within each population)
+em_tissue_by_pop_25 <- emmeans(m_glmm_25, specs = pairwise ~ Tissue | Population,
+                               type = "response", infer = TRUE)
+em_tissue_by_pop_25$emmeans
+em_tissue_by_pop_25$contrasts
+
+# Interaction contrasts: does the legs/ovary ratio differ between populations?
+int_pop_tissue_25 <- pairs(em_tissue_by_pop_25$contrasts, by = NULL, adjust = "BH")
+int_pop_tissue_25
+
+write_csv(as.data.frame(em_pop_by_tissue_25$contrasts), "model_25/contrasts_pop_by_tissue.csv")
+write_csv(as.data.frame(em_tissue_by_pop_25$contrasts), "model_25/contrasts_tissue_by_pop.csv")
+write_csv(as.data.frame(int_pop_tissue_25),             "model_25/interaction_contrasts_pop_x_tissue.csv")
+
+#### Population x direction ----
+
+# Population | direction (populations compared within A-biased and within B-biased genes)
+em_pop_by_dir_25 <- emmeans(m_glmm_25, specs = pairwise ~ Population | direction,
+                            type = "response", infer = TRUE)
+em_pop_by_dir_25$emmeans
+em_pop_by_dir_25$contrasts
+
+# direction | Population (A vs B within each population)
+em_dir_by_pop_25 <- emmeans(m_glmm_25, specs = pairwise ~ direction | Population,
+                            type = "response", infer = TRUE)
+em_dir_by_pop_25$emmeans
+em_dir_by_pop_25$contrasts
+
+# same A vs B tests, BH corrected across the 4 populations
+dir_by_pop_BH_25 <- test(em_dir_by_pop_25$contrasts, by = NULL, adjust = "BH")
+dir_by_pop_BH_25
+
+# Interaction contrasts: does the A/B ratio differ between populations?
+int_pop_dir_25 <- pairs(em_dir_by_pop_25$contrasts, by = NULL, adjust = "BH")
+int_pop_dir_25
+
+write_csv(as.data.frame(em_pop_by_dir_25$contrasts), "model_25/contrasts_pop_by_direction.csv")
+write_csv(as.data.frame(em_dir_by_pop_25$contrasts), "model_25/contrasts_direction_by_pop.csv")
+write_csv(as.data.frame(dir_by_pop_BH_25),           "model_25/contrasts_direction_by_pop_BH.csv")
+write_csv(as.data.frame(int_pop_dir_25),             "model_25/interaction_contrasts_pop_x_direction.csv")
+
+
+### c. Coefficient and estimated-means plots --------------------------------
+
+# Coefficient plot
+fig_coef_25 <- sjPlot::plot_model(m_glmm_25, show.values = TRUE, value.offset = 0.3, title = "") +
+  theme_bw(base_size = 12) + labs(y = "Estimate (log scale)")
+fig_coef_25
+ggsave("model_25/m_glmm_25_coefficients.png", fig_coef_25, width = 8, height = 6, dpi = 300)
+
+# Estimated means: Population x Tissue
+em_int_df_25 <- as.data.frame(emmeans(m_glmm_25, ~ Population * Tissue, type = "response"))
+
+fig_poptissue_25 <- ggplot(heb_all_dn_high, aes(x = Population, y = all_genes_HEB_mag, colour = Tissue)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_int_df_25, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = Tissue),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), HEB_mag > 1") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_poptissue_25
+ggsave("model_25/estimated_means_pop_by_tissue.png", fig_poptissue_25, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x Tissue
+fig_interaction_pt_25 <- ggplot(em_int_df_25, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), HEB_mag > 1", colour = "Tissue") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pt_25
+ggsave("model_25/interaction_plot_pop_x_tissue.png", fig_interaction_pt_25, width = 7, height = 4, dpi = 300)
+
+# Estimated means: Population x direction
+em_pd_df_25 <- as.data.frame(em_dir_by_pop_25$emmeans)
+
+fig_popdir_25 <- ggplot(heb_all_dn_high, aes(x = Population, y = all_genes_HEB_mag, colour = direction)) +
+  geom_jitter(alpha = 0.15, position = position_jitterdodge(dodge.width = 0.6, jitter.width = 0.15), size = 0.8) +
+  geom_pointrange(data = em_pd_df_25, aes(y = response, ymin = asymp.LCL, ymax = asymp.UCL, group = direction),
+                  colour = "black", position = position_dodge(width = 0.6), size = 0.6) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FoldChange|), HEB_mag > 1") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_popdir_25
+ggsave("model_25/estimated_means_pop_by_direction.png", fig_popdir_25, width = 8, height = 4, dpi = 300)
+
+# Interaction line plot: Population x direction
+fig_interaction_pd_25 <- ggplot(em_pd_df_25, aes(x = Population, y = response, colour = direction, group = direction)) +
+  geom_line(position = position_dodge(width = 0.2)) +
+  geom_point(position = position_dodge(width = 0.2), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.2)) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|), HEB_mag > 1", colour = "Direction") +
+  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+fig_interaction_pd_25
+ggsave("model_25/interaction_plot_pop_x_direction.png", fig_interaction_pd_25, width = 7, height = 4, dpi = 300)
+
+
+### d. Continuous predictor effect: expression level (log2 baseMean) ---------
+
+anova_25 <- Anova(m_glmm_25)
+write_csv(tibble::rownames_to_column(as.data.frame(anova_25), "term"), "model_25/anova_typeII.csv")
+
+pred_bm_25 <- ggpredict(m_glmm_25, terms = "baseMean [all]")
+
+coef_bm_25 <- fixef(m_glmm_25)$cond["log2(baseMean)"]
+ci_bm_25   <- confint(m_glmm_25, parm = "log2(baseMean)")
+# exp(coef) = multiplicative change in HEB magnitude per doubling of baseMean
+label_bm_25 <- glue("β = {round(coef_bm_25, 3)} (×{round(exp(coef_bm_25), 2)} per doubling)\n95% CI [{round(ci_bm_25[1],3)}, {round(ci_bm_25[2],3)}]\nχ²(1) = {round(anova_25['log2(baseMean)','Chisq'],2)}, P = {format_pval_full(anova_25['log2(baseMean)','Pr(>Chisq)'])}")
+
+fig_bm_25 <- ggplot() +
+  geom_point(data = heb_all_dn_high, aes(x = baseMean, y = all_genes_HEB_mag), alpha = 0.15, size = 0.8, colour = "grey50") +
+  geom_line(data = pred_bm_25, aes(x = x, y = predicted), colour = "#4472C4", linewidth = 0.9) +
+  geom_ribbon(data = pred_bm_25, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#4472C4") +
+  annotate("text", x = Inf, y = Inf, label = label_bm_25, hjust = 1.05, vjust = 1.1,
+           size = 3.4, fontface = "italic", lineheight = 0.9) +
+  scale_x_continuous(trans = "log2") +
+  labs(x = "baseMean (log2 scale)", y = "HEB magnitude (|log2FC|), HEB_mag > 1",
+       title = "Effect of expression level on HEB magnitude, HEB_mag > 1") +
+  theme_bw(base_size = 12)
+fig_bm_25
+ggsave("model_25/predicted_HEB_vs_baseMean.png", fig_bm_25, width = 7, height = 5, dpi = 300)
+
+
+### d2. Continuous predictor effect: dN ---------------------------------------
+
+pred_dN_25 <- ggpredict(m_glmm_25, terms = "dN [all]")
+
+coef_dN_25 <- fixef(m_glmm_25)$cond["scale(dN)"]
+ci_dN_25   <- confint(m_glmm_25, parm = "scale(dN)")
+# exp(coef) = multiplicative change in HEB magnitude per 1 SD increase in dN
+label_dN_25 <- glue("\u03B2 (scaled) = {round(coef_dN_25, 3)} (\u00D7{round(exp(coef_dN_25), 3)} per SD)\n95% CI [{round(ci_dN_25[1],3)}, {round(ci_dN_25[2],3)}]\n\u03C7\u00B2(1) = {round(anova_25['scale(dN)','Chisq'],2)}, P = {format_pval_full(anova_25['scale(dN)','Pr(>Chisq)'])}")
+
+fig_dN_25 <- ggplot() +
+  geom_point(data = heb_all_dn_high, aes(x = dN, y = all_genes_HEB_mag), alpha = 0.15, size = 0.8, colour = "grey50") +
+  geom_line(data = pred_dN_25, aes(x = x, y = predicted), colour = "#4472C4", linewidth = 0.9) +
+  geom_ribbon(data = pred_dN_25, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#4472C4") +
+  annotate("text", x = Inf, y = Inf, label = label_dN_25, hjust = 1.05, vjust = 1.1,
+           size = 3.4, fontface = "italic", lineheight = 0.9) +
+  labs(x = "dN", y = "HEB magnitude (|log2FC|), HEB_mag > 1",
+       title = "Effect of dN on HEB magnitude, HEB_mag > 1") +
+  theme_bw(base_size = 12)
+fig_dN_25
+ggsave("model_25/predicted_HEB_vs_dN.png", fig_dN_25, width = 7, height = 5, dpi = 300)
+
+
+### e. ICC and R2 (latent scale, accounts for dispersion model) --------------
+
+v_re_25  <- as.numeric(VarCorr(m_glmm_25)$cond$OG)                 # OG variance
+v_fix_25 <- var(predict(m_glmm_25, type = "link", re.form = NA))   # fixed effects variance
+v_res_25 <- mean(trigamma(1 / predict(m_glmm_25, type = "disp")^2)) # residual variance
+
+icc_r2_25 <- tibble::tibble(
+  ICC_adjusted   = v_re_25 / (v_re_25 + v_res_25),
+  R2_marginal    = v_fix_25 / (v_fix_25 + v_re_25 + v_res_25),
+  R2_conditional = (v_fix_25 + v_re_25) / (v_fix_25 + v_re_25 + v_res_25)
+)
+icc_r2_25
+write_csv(icc_r2_25, "model_25/icc_r2.csv")
+
+
+# Forest plot of pairwise contrasts -------------------------------------------
+
+## 1. Build contrast tables (CI + p-value together via summary(infer=c(TRUE,TRUE)))
+
+pop_marg_25 <- as.data.frame(summary(pairs(em_population_25), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Population (marginal)")
+
+tissue_marg_25 <- as.data.frame(summary(pairs(em_tissue_25), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Tissue (marginal)")
+
+dir_marg_25 <- as.data.frame(summary(pairs(em_direction_25), infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = "Direction (marginal)")
+
+pop_by_tissue_25 <- as.data.frame(summary(em_pop_by_tissue_25$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", Tissue))
+
+tissue_by_pop_25 <- as.data.frame(summary(em_tissue_by_pop_25$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Tissue | ", Population))
+
+pop_by_dir_25 <- as.data.frame(summary(em_pop_by_dir_25$contrasts, infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(Comparison_type = paste0("Population | ", direction))
+
+dir_by_pop_25 <- as.data.frame(summary(em_dir_by_pop_25$contrasts, infer = c(TRUE, TRUE),
+                                       by = NULL, adjust = "BH")) %>%
+  dplyr::mutate(Comparison_type = paste0("Direction | ", Population))
+
+## 2. Combine, attach significance --------------------------------------------
+
+forest_df_25 <- bind_rows(
+  dplyr::mutate(pop_marg_25,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_marg_25,   dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_marg_25,      dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_tissue_25, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(tissue_by_pop_25, dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(pop_by_dir_25,    dplyr::across(dplyr::everything(), as.character)),
+  dplyr::mutate(dir_by_pop_25,    dplyr::across(dplyr::everything(), as.character))
+) %>%
+  dplyr::mutate(dplyr::across(c(ratio, asymp.LCL, asymp.UCL, p.value), as.numeric),
+                sig = case_when(p.value < 0.001 ~ "***",
+                                p.value < 0.01  ~ "**",
+                                p.value < 0.05  ~ "*",
+                                TRUE ~ "ns"))
+
+## 3. Build simplified labels --------------------------------------------
+
+forest_df_25 <- forest_df_25 %>%
+  dplyr::mutate(
+    g1 = str_trim(str_split_fixed(contrast, " / ", 2)[,1]),
+    g2 = str_trim(str_split_fixed(contrast, " / ", 2)[,2]),
+    # the grouping variable for each block (NA for marginal contrasts)
+    by = dplyr::coalesce(
+      if ("Tissue"     %in% names(.)) Tissue     else NA_character_,
+      if ("Population" %in% names(.)) Population else NA_character_,
+      if ("direction"  %in% names(.)) direction  else NA_character_
+    ),
+    label = if_else(is.na(by),
+                    paste0(g1, " vs ", g2),
+                    paste0(g1, "_", by, " vs ", g2, "_", by)),
+    group_order = case_when(
+      Comparison_type == "Population (marginal)"         ~ 1,
+      Comparison_type == "Tissue (marginal)"             ~ 2,
+      Comparison_type == "Direction (marginal)"          ~ 3,
+      str_detect(Comparison_type, "^Population \\| (legs|ovary)") ~ 4,
+      str_starts(Comparison_type, "Tissue \\|")          ~ 5,
+      str_detect(Comparison_type, "^Population \\| [AB]_biased")  ~ 6,
+      str_starts(Comparison_type, "Direction \\|")       ~ 7,
+      TRUE ~ 8
+    )
+  ) %>%
+  arrange(group_order, Comparison_type, desc(ratio)) %>%
+  dplyr::mutate(label = forcats::fct_inorder(label))
+
+write_csv(forest_df_25, "model_25/all_contrasts_forest_table.csv")
+
+## 4. Plot ----------------------------------------------------------------
+
+fig_forest_25 <- ggplot(forest_df_25,
+                        aes(x = ratio, y = label, colour = sig != "ns")) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey40") +
+  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL)) +
+  geom_text(aes(label = sig, x = asymp.UCL), hjust = -0.3, size = 3.5, colour = "black") +
+  scale_colour_manual(values = c("TRUE" = "firebrick", "FALSE" = "grey50"), guide = "none") +
+  scale_y_discrete(limits = rev(levels(forest_df_25$label))) +   # keep block order top-to-bottom
+  scale_x_log10(breaks = c(0.8, 0.9, 1, 1.1, 1.2, 1.3),
+                expand = expansion(mult = c(0.02, 0.08))) +   # room for the stars
+  labs(x = "Ratio (log scale)", y = NULL,
+       title = "Pairwise contrasts: HEB magnitude (m_glmm_25)") +
+  theme_bw(base_size = 11)
+fig_forest_25
+
+ggsave("model_25/forest_plot_contrasts.png", fig_forest_25, width = 9, height = 12, dpi = 300)
+
+
+# Pairwise contrasts table for Excel ----------------------------------------
+nice <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB",
+          legs = "Legs", ovary = "Ovary", A_biased = "A-biased", B_biased = "B-biased")
+
+## Main contrasts (from forest_df_25) ----
+main_tbl_25 <- forest_df_25 %>%
+  dplyr::mutate(
+    Comparison = dplyr::case_when(
+      group_order == 1 ~ "Population",
+      group_order == 2 ~ "Tissue",
+      group_order == 3 ~ "Direction",
+      group_order == 4 ~ "Population within tissue",
+      group_order == 5 ~ "Tissue within population",
+      group_order == 6 ~ "Population within direction",
+      group_order == 7 ~ "Direction within population"
+    ),
+    `Pairwise contrast` = paste(dplyr::recode(g1, !!!nice), "vs", dplyr::recode(g2, !!!nice)),
+    Group      = ifelse(is.na(by), "All", dplyr::recode(by, !!!nice)),
+    Adjustment = dplyr::case_when(group_order %in% c(1, 4, 6) ~ "Tukey",
+                                  group_order == 7            ~ "BH",
+                                  TRUE                        ~ "None (single contrast)"),
+    SE      = as.numeric(SE),
+    z.ratio = as.numeric(z.ratio)
+  )
+
+## A/B ratio between populations (Population x direction interaction) ----
+int_dir_tbl_25 <- as.data.frame(int_pop_dir_25) %>%
+  dplyr::mutate(
+    p1 = str_match(contrast, "^\\(A_biased / B_biased (\\S+)\\)")[, 2],
+    p2 = str_match(contrast, "\\(A_biased / B_biased (\\S+)\\)$")[, 2],
+    Comparison          = "A/B ratio between populations",
+    `Pairwise contrast` = paste(dplyr::recode(p1, !!!nice), "vs", dplyr::recode(p2, !!!nice)),
+    Group      = "All",
+    Adjustment = "BH"
+  )
+
+## Legs/ovary ratio between populations (Population x Tissue interaction) ----
+int_tis_tbl_25 <- as.data.frame(int_pop_tissue_25) %>%
+  dplyr::mutate(
+    p1 = str_match(contrast, "^\\(legs / ovary (\\S+)\\)")[, 2],
+    p2 = str_match(contrast, "\\(legs / ovary (\\S+)\\)$")[, 2],
+    Comparison          = "Legs/ovary ratio between populations",
+    `Pairwise contrast` = paste(dplyr::recode(p1, !!!nice), "vs", dplyr::recode(p2, !!!nice)),
+    Group      = "All",
+    Adjustment = "BH"
+  )
+
+## Combine and format ----
+contrasts_excel_25 <- dplyr::bind_rows(
+  dplyr::select(main_tbl_25,    Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment),
+  dplyr::select(int_tis_tbl_25, Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment),
+  dplyr::select(int_dir_tbl_25, Comparison, `Pairwise contrast`, Group, ratio, SE, z.ratio, p.value, Adjustment)
+) %>%
+  dplyr::transmute(
+    Comparison, `Pairwise contrast`, Group,
+    Ratio          = round(ratio, 3),
+    SE             = round(SE, 3),
+    `Z ratio`      = round(z.ratio, 2),
+    `P (adjusted)` = p.value,                      # exact P values
+    Adjustment,
+    Significant    = ifelse(p.value < 0.05, "Yes", "No")
+  )
+
+contrasts_excel_25
+## Estimated marginal means sheet ----
+emm_excel_25 <- dplyr::bind_rows(
+  as.data.frame(em_pop_by_tissue_25$emmeans) %>% dplyr::mutate(Effect = "Population x Tissue", Level = Tissue),
+  as.data.frame(em_dir_by_pop_25$emmeans)    %>% dplyr::mutate(Effect = "Population x Direction", Level = direction)
+) %>%
+  dplyr::transmute(
+    Effect,
+    Population           = dplyr::recode(as.character(Population), !!!nice),
+    Level                = dplyr::recode(as.character(Level), !!!nice),
+    `Estimated |log2FC|` = round(response, 3),
+    SE                   = round(SE, 4),
+    `Lower 95% CI`       = round(asymp.LCL, 3),
+    `Upper 95% CI`       = round(asymp.UCL, 3)
+  )
+
+writexl::write_xlsx(list(Contrasts = contrasts_excel_25, `Estimated means` = emm_excel_25),
+                    "model_25/m25_pairwise_contrasts.xlsx")
 
 
 
