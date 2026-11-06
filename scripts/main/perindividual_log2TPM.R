@@ -681,18 +681,26 @@ sum(is.na(gene_indiv_log2fc$Replicate))
 ## coloured by replicate so the same colour = the same individual in both
 ## tissue panels
 
-plot_indiv_log2fc_by_replicate <- function(df, pop_name) {
+plot_indiv_log2fc_by_replicate <- function(df, pop_name, base = 16) {
   df %>%
     filter(Population == pop_name) %>%
     ggplot(aes(x = log2FC_indiv, color = factor(Replicate), group = Sample_clean)) +
-    geom_density(linewidth = 0.7) +
+    geom_density(linewidth = 0.9) +
     geom_vline(xintercept = 0, color = "grey40", linetype = "dashed") +
-    facet_wrap(~ Tissue, scales = "free_y") +
+    facet_wrap(~ Tissue, scales = "free_y",
+               labeller = as_labeller(c(legs = "Legs", ovary = "Ovary"))) +
     scale_color_brewer(palette = "Set1", name = "Replicate") +
-    labs(x = expression(log[2]("TPM_A / TPM_B")),
-         y = "Density of genes",
-         title = paste0(pop_name, ": Log2(TPM_A/TPM_B), coloured by replicate")) +
-    theme_bw()
+    labs(x = expression(log[2] * "((" * TPM[A] + 1 * ")/(" * TPM[B] + 1 * "))"),
+         y = "Density of genes") +
+    theme_bw(base_size = base) +
+    theme(
+      axis.title   = element_text(size = base + 2),
+      axis.text    = element_text(size = base, colour = "black"),
+      strip.text   = element_text(size = base + 1, face = "bold"),
+      legend.title = element_text(size = base),
+      legend.text  = element_text(size = base - 1),
+      plot.title   = element_text(size = base + 3, face = "bold")
+    )
 }
 
 p_axg_indiv_rep    <- plot_indiv_log2fc_by_replicate(gene_indiv_log2fc, "AXG")
@@ -710,11 +718,10 @@ p_axi_pg_indiv_rep
 
 outdir <- "/nesi/nobackup/ga02470/rnaseq_map/RNAseq_DC/deseq2_eagleVCF_filtOG/counts_density_plots"
 
-#ggsave(file.path(outdir, "AXG_indivLog2FC_byReplicate.png"), p_axg_indiv_rep, width = 10, height = 5, dpi = 300)
-#ggsave(file.path(outdir, "AXP_WB_indivLog2FC_byReplicate.png"), p_axp_wb_indiv_rep, width = 10, height = 5, dpi = 300)
-#ggsave(file.path(outdir, "AXI_WB_indivLog2FC_byReplicate.png"), p_axi_wb_indiv_rep, width = 10, height = 5, dpi = 300)
-#ggsave(file.path(outdir, "AXI_PG_indivLog2FC_byReplicate.png"), p_axi_pg_indiv_rep, width = 10, height = 5, dpi = 300)
-
+ggsave(file.path(outdir, "AXG_indivLog2FC_byReplicate.pdf"), p_axg_indiv_rep, width = 10, height = 5, dpi = 300)
+ggsave(file.path(outdir, "AXP_WB_indivLog2FC_byReplicate.pdf"), p_axp_wb_indiv_rep, width = 10, height = 5, dpi = 300)
+ggsave(file.path(outdir, "AXI_WB_indivLog2FC_byReplicate.pdf"), p_axi_wb_indiv_rep, width = 10, height = 5, dpi = 300)
+ggsave(file.path(outdir, "AXI_PG_indivLog2FC_byReplicate.pdf"), p_axi_pg_indiv_rep, width = 10, height = 5, dpi = 300)
 
 
 

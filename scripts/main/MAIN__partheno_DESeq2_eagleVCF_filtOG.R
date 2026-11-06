@@ -232,7 +232,7 @@ axi_PG_mats <- prepare_tissue_mats(axi_PG_A_sco_mat,  axi_PG_B1_sco_mat,
 ##AXI-WB-L-1_A   AXI-WB-L-1_A   0.3475755         A  AXI_WB   legs
 ##AXP-WB-L-4_A1 AXP-WB-L-4_A1   4.0455772        A1  AXP_WB   legs
 
-SAMPLES_TO_REMOVE <- c("AXI-WB-L-1")
+#SAMPLES_TO_REMOVE <- c("AXI-WB-L-1")
 
 remove_samples <- function(mat, samples) {
   # Strip haplotype suffix from colnames before matching
@@ -242,13 +242,12 @@ remove_samples <- function(mat, samples) {
   mat[, keep, drop = FALSE]
 }
 
-cat("AXI-WB legs:\n");  axi_WB_mats$legs <- remove_samples(axi_WB_mats$legs, SAMPLES_TO_REMOVE)
-cat("AXI-WB ovary:\n");  axi_WB_mats$ovary <- remove_samples(axi_WB_mats$ovary, SAMPLES_TO_REMOVE)
-
-cat("AXP-WB legs:\n");  axp_WB_mats$legs <- remove_samples(axp_WB_mats$legs, SAMPLES_TO_REMOVE)
+#cat("AXI-WB legs:\n");  axi_WB_mats$legs <- remove_samples(axi_WB_mats$legs, SAMPLES_TO_REMOVE)
+#cat("AXI-WB ovary:\n");  axi_WB_mats$ovary <- remove_samples(axi_WB_mats$ovary, SAMPLES_TO_REMOVE)
+#cat("AXP-WB legs:\n");  axp_WB_mats$legs <- remove_samples(axp_WB_mats$legs, SAMPLES_TO_REMOVE)
 
 # Verify final sample counts
-cat("\nFinal sample counts after outlier removal:\n")
+#cat("\nFinal sample counts after outlier removal:\n")
 cat("AXG    legs:", ncol(axg_mats$legs),     "| ovary:", ncol(axg_mats$ovary),     "\n")
 cat("AXP-WB legs:", ncol(axp_WB_mats$legs),  "| ovary:", ncol(axp_WB_mats$ovary),  "\n")
 cat("AXI-WB legs:", ncol(axi_WB_mats$legs),  "| ovary:", ncol(axi_WB_mats$ovary),  "\n")
@@ -663,7 +662,6 @@ dev.off()
 # Non-significant result = balanced HEB (no preferred subgenome).
 
 ## Collect DESeq2 results
-
 res_list <- list(
   AXG_legs     = axg_vcf_legs$res_df,
   AXG_ovary    = axg_vcf_ovary$res_df,
@@ -4145,5 +4143,24 @@ p_heb_expr_all
 ggsave(file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes.pdf"), p_heb_expr_all,
        device = cairo_pdf, width = 12, height = 7)
 readr::write_csv(cor_all_genes, file.path(OUT_EXPR, "HEB_magnitude_vs_expression_allgenes_spearman.csv"))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 

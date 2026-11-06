@@ -2099,6 +2099,17 @@ plotResiduals(res_24, form = heb_all_dn$Population)
 plotResiduals(res_24, form = heb_all_dn$Tissue)
 dev.off()
 
+### Posterior predictive check 
+pp_24 <- check_predictions(m_glmm_24, iterations = 100)
+
+fig_pp_24 <- plot(pp_24) +
+  scale_x_log10() +                         # HEB magnitude is right-skewed
+  labs(title = "e. Posterior predictive check",
+       x = "HEB magnitude (|log2FC|, log scale)") +
+  theme_bw(base_size = 12)
+fig_pp_24
+ggsave("model_24/ppcheck_m24.pdf", fig_pp_24, width = 6, height = 4.5)
+
 
 ## emmeans / pairwise comparisons -- m_glmm_24 --------------------------------
 # Population x Tissue + Population x direction, dispformula ~ Population*Tissue
@@ -2197,15 +2208,15 @@ fig_poptissue_24
 #ggsave("model_24/estimated_means_pop_by_tissue.png", fig_poptissue_24, width = 8, height = 4, dpi = 300)
 
 # Interaction line plot: Population x Tissue
-fig_interaction_pt_24 <- ggplot(em_int_df_24, aes(x = Population, y = response, colour = Tissue, group = Tissue)) +
-  geom_line(position = position_dodge(width = 0.2)) +
-  geom_point(position = position_dodge(width = 0.2), size = 2) +
+fig_interaction_pt_24 <- ggplot(em_int_df_24, aes(x = Population, y = response, colour = Tissue)) +
+  geom_point(position = position_dodge(width = 0.4), size = 2) +
   geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
-                position = position_dodge(width = 0.2)) +
+                position = position_dodge(width = 0.4)) +
+  scale_x_discrete(labels = pop_labs) +
   labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "Tissue") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+  theme_bw(base_size = 12)
 fig_interaction_pt_24
-ggsave("model_24/interaction_plot_pop_x_tissue.png", fig_interaction_pt_24, width = 7, height = 4, dpi = 300)
+ggsave("model_24/interaction_plot_pop_x_tissue.pdf", fig_interaction_pt_24, width = 7, height = 4, dpi = 300)
 
 # Estimated means: Population x direction
 em_pd_df_24 <- as.data.frame(em_dir_by_pop_24$emmeans)
@@ -2221,20 +2232,23 @@ fig_popdir_24
 #ggsave("model_24/estimated_means_pop_by_direction.png", fig_popdir_24, width = 8, height = 4, dpi = 300)
 
 # Interaction line plot: Population x direction
-fig_interaction_pd_24 <- ggplot(em_pd_df_24, aes(x = Population, y = response, colour = direction, group = direction)) +
-  geom_line(position = position_dodge(width = 0.2)) +
-  geom_point(position = position_dodge(width = 0.2), size = 2) +
+fig_interaction_pd_24 <- ggplot(em_pd_df_24, aes(x = Population, y = response, colour = direction)) +
+  geom_point(position = position_dodge(width = 0.4), size = 2) +
   geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
-                position = position_dodge(width = 0.2)) +
-  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00")) +
+                position = position_dodge(width = 0.4)) +
+  scale_x_discrete(labels = pop_labs) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00"),
+                      labels = c(A_biased = "A-biased", B_biased = "B-biased")) +
   labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "Direction") +
-  theme_bw(base_size = 12) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+  theme_bw(base_size = 12)
 fig_interaction_pd_24
-ggsave("model_24/interaction_plot_pop_x_direction.png", fig_interaction_pd_24, width = 7, height = 4, dpi = 300)
+ggsave("model_24/interaction_plot_pop_x_direction.pdf", fig_interaction_pd_24, width = 7, height = 4, dpi = 300)
 
 
 
 ### d. Continuous predictor effect: dN ---------------------------------------
+
+anova_24 <- Anova(m_glmm_24)
 
 ## Helper: format P values for plot labels ----
 format_pval_full <- function(p) {
@@ -2257,7 +2271,7 @@ fig_dN_24 <- ggplot() +
   geom_ribbon(data = pred_dN_24, aes(x = x, ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "#4472C4") +
   annotate("text", x = Inf, y = Inf, label = label_dN_24, hjust = 1.05, vjust = 1.1,
            size = 3.4, fontface = "italic", lineheight = 0.9) +
-  labs(x = "dN", y = "HEB magnitude (|log2FC|), all genes",
+  labs(x = "dN", y = "HEB magnitude (|log2FC|)",
        title = "Effect of dN on HEB magnitude, all genes") +
   theme_bw(base_size = 12)
 fig_dN_24
