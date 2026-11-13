@@ -2917,5 +2917,374 @@ writexl::write_xlsx(list(Contrasts = contrasts_excel_25, `Estimated means` = emm
 
 
 
+# m_glmm_24_log2dn --------------------------------------------------------
+# m_glmm_24 structure with log2(dN) instead of scale(dN)
+# Step 1: m_glmm_24_log2dn_pop (dN slope varies by population)
+# Step 2: m_glmm_24_log2dn     (single dN slope, final model)
+# Paste after the m_glmm_24 section (needs heb_all_dn, POP_ORDER, format_pval_full)
+
+dir.create("model_24_log2dn", recursive = TRUE, showWarnings = FALSE)
+
+heb_all_dn$Population <- factor(as.character(heb_all_dn$Population), levels = POP_ORDER)
+
+# display names for tables and plots
+nice <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB",
+          legs = "Legs", ovary = "Ovary", A_biased = "A-biased", B_biased = "B-biased")
+pop_labs <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB")
+pop_cols <- c(axi_PG = "#CC79A7", axg = "#009E73", axp_WB = "#E69F00", axi_WB = "#56B4E9")
+
+
+## log2 dN ----
+# 405 rows have dN = 0 (identical A and B proteins), so add half the smallest non-zero dN
+dN_pseudo <- min(heb_all_dn$dN[heb_all_dn$dN > 0]) / 2
+dN_pseudo
+sum(heb_all_dn$dN == 0)
+
+heb_all_dn <- heb_all_dn %>%
+  dplyr::mutate(log2_dN = log2(dN + dN_pseudo))
+sum(!is.finite(heb_all_dn$log2_dN))     # should be 0
+
+
+# m_glmm_24_log2dn_pop ----------------------------------------------------
+# dN slope allowed to differ between populations
+
+m_glmm_24_log2dn_pop <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                                  Population:Tissue + Population:direction +
+                                  log2_dN + Population:log2_dN +
+                                  log2(baseMean) + (1 | OG),
+                                dispformula = ~ Population * Tissue,
+                                family = Gamma(link = "log"), data = heb_all_dn)
+
+summary(m_glmm_24_log2dn_pop)
+Anova(m_glmm_24_log2dn_pop)
+AIC(m_glmm_24_log2dn_pop)
+BIC(m_glmm_24_log2dn_pop)
+
+## dN slope per population ----
+# slope = change in log HEB magnitude per doubling of dN
+# exp(slope) = fold change in HEB magnitude per doubling of dN
+dn_slopes_pop <- as.data.frame(emtrends(m_glmm_24_log2dn_pop, ~ Population, var = "log2_dN"))
+dn_slopes_pop
+
+dn_slopes_pairs <- as.data.frame(pairs(emtrends(m_glmm_24_log2dn_pop, ~ Population, var = "log2_dN")))
+dn_slopes_pairs      # Tukey adjusted
+
+
+## Plot: dN slope per population ----
+pred_dN_pop <- as.data.frame(ggpredict(m_glmm_24_log2dn_pop,
+                                       terms = c("log2_dN [-14:-1 by=0.25]", "Population"))) %>%
+  dplyr::mutate(dN = 2^x - dN_pseudo) %>%
+  dplyr::filter(dN >= min(heb_all_dn$dN[heb_all_dn$dN > 0]))
+
+fig_dN_pop <- ggplot(pred_dN_pop, aes(x = dN, y = predicted, colour = group, fill = group)) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 1) +
+  scale_x_log10(labels = scales::label_number(drop0trailing = TRUE)) +
+  scale_colour_manual(values = pop_cols, labels = pop_labs, name = "Population") +
+  scale_fill_manual(values = pop_cols, labels = pop_labs, name = "Population") +
+  labs(x = "dN (log scale)", y = "Predicted HEB magnitude (|log2FC|)") +
+  theme_bw(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), legend.title = element_text(face = "bold"))
+fig_dN_pop
+ggsave("model_24_log2dn/dN_slope_per_population.pdf", fig_dN_pop, width = 6.5, height = 4.5)
+
+
+# m_glmm_24_log2dn --------------------------------------------------------
+# Final model: m_glmm_24 structure with a single log2(dN) slope
+# Needs heb_all_dn with log2_dN and dN_pseudo (made in the m_glmm_24_log2dn_pop section)
+
+dir.create("model_24_log2dn", recursive = TRUE, showWarnings = FALSE)
+
+# display names, P value format and significance stars
+nice <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB",
+          legs = "Legs", ovary = "Ovary", A_biased = "A-biased", B_biased = "B-biased")
+pop_labs <- c(axi_PG = "AXI-PG", axg = "AXG", axp_WB = "AXP", axi_WB = "AXI-WB")
+
+fmt_p <- function(p) dplyr::case_when(p < 2.2e-16 ~ "< 2.2e-16",
+                                      p < 0.001   ~ formatC(p, format = "e", digits = 3),
+                                      TRUE        ~ formatC(p, format = "f", digits = 4))
+sig_stars <- function(p) dplyr::case_when(p < 0.001 ~ "***", p < 0.01 ~ "**",
+                                          p < 0.05 ~ "*", TRUE ~ "ns")
+
+
+## Model ----
+m_glmm_24_log2dn <- glmmTMB(all_genes_HEB_mag ~ Population + Tissue + direction +
+                              Population:Tissue + Population:direction +
+                              log2_dN + log2(baseMean) + (1 | OG),
+                            dispformula = ~ Population * Tissue,
+                            family = Gamma(link = "log"), data = heb_all_dn)
+
+summary(m_glmm_24_log2dn)
+Anova(m_glmm_24_log2dn)
+
+# log2(dN) vs scale(dN): same rows, lower AIC = better fit
+AIC(m_glmm_24, m_glmm_24_log2dn)
+
+# single vs population-specific dN slope (report chi2, df, P from row 2)
+lrt_dnpop <- anova(m_glmm_24_log2dn, m_glmm_24_log2dn_pop)
+lrt_dnpop
+AIC(m_glmm_24_log2dn, m_glmm_24_log2dn_pop)
+
+
+## Diagnostics ----
+res_24_log2dn <- simulateResiduals(fittedModel = m_glmm_24_log2dn)
+pdf("model_24_log2dn/residuals_m_glmm_24_log2dn.pdf", width = 10, height = 10)
+plot(res_24_log2dn)
+plotResiduals(res_24_log2dn, form = heb_all_dn$Population)
+dev.off()
+testDispersion(res_24_log2dn)
+
+# ICC and R2 on the latent scale (accounts for dispersion model)
+v_re_l2  <- as.numeric(VarCorr(m_glmm_24_log2dn)$cond$OG)                  # OG variance
+v_fix_l2 <- var(predict(m_glmm_24_log2dn, type = "link", re.form = NA))    # fixed effects variance
+v_res_l2 <- mean(trigamma(1 / predict(m_glmm_24_log2dn, type = "disp")^2)) # residual variance
+
+icc_r2_l2 <- tibble::tibble(
+  ICC_adjusted   = v_re_l2 / (v_re_l2 + v_res_l2),
+  R2_marginal    = v_fix_l2 / (v_fix_l2 + v_re_l2 + v_res_l2),
+  R2_conditional = (v_fix_l2 + v_re_l2) / (v_fix_l2 + v_re_l2 + v_res_l2)
+)
+icc_r2_l2
+
+
+## Wald test table ----
+term_labs <- c("Population"           = "Population",
+               "Tissue"               = "Tissue",
+               "direction"            = "Direction",
+               "log2_dN"              = "log2 dN",
+               "log2(baseMean)"       = "log2 baseMean",
+               "Population:Tissue"    = "Population × Tissue",
+               "Population:direction" = "Population × Direction")
+
+anova_l2 <- as.data.frame(Anova(m_glmm_24_log2dn))
+
+tbl_wald_l2 <- anova_l2 %>%
+  tibble::rownames_to_column("term") %>%
+  dplyr::transmute(
+    Term   = dplyr::recode(term, !!!term_labs),
+    Result = paste0("χ² (", Df, ") = ", formatC(Chisq, format = "f", digits = 4),
+                    ", P = ", fmt_p(`Pr(>Chisq)`)),
+    Sig    = sig_stars(`Pr(>Chisq)`)
+  )
+tbl_wald_l2
+readr::write_tsv(tbl_wald_l2, "model_24_log2dn/m24_log2dn_wald_text.tsv")
+
+
+## emmeans ----
+# marginal (averaged over the other terms)
+em_pop_l2 <- emmeans(m_glmm_24_log2dn, ~ Population, type = "response")
+em_tis_l2 <- emmeans(m_glmm_24_log2dn, ~ Tissue,     type = "response")
+em_dir_l2 <- emmeans(m_glmm_24_log2dn, ~ direction,  type = "response")
+
+# Population x Tissue
+em_pop_by_tis_l2 <- emmeans(m_glmm_24_log2dn, ~ Population | Tissue, type = "response")
+em_tis_by_pop_l2 <- emmeans(m_glmm_24_log2dn, ~ Tissue | Population, type = "response")
+
+# Population x direction
+em_pop_by_dir_l2 <- emmeans(m_glmm_24_log2dn, ~ Population | direction, type = "response")
+em_dir_by_pop_l2 <- emmeans(m_glmm_24_log2dn, ~ direction | Population, type = "response")
+
+
+## Pairwise contrasts ----
+# Tukey for populations, BH for within-population and A/B ratio contrasts,
+# single tests (overall tissue, overall direction) need no correction
+
+# Population (avg.)
+c_pop <- as.data.frame(summary(pairs(em_pop_l2, adjust = "tukey"), infer = c(TRUE, TRUE))) %>%
+  dplyr::transmute(Comparison = "Population (avg.)", contrast = as.character(contrast),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "Tukey")
+
+# Tissue (avg.)
+c_tis <- as.data.frame(summary(pairs(em_tis_l2), infer = c(TRUE, TRUE))) %>%
+  dplyr::transmute(Comparison = "Tissue (avg.)", contrast = as.character(contrast),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "None (single test)")
+
+# Direction (avg.)
+c_dir <- as.data.frame(summary(pairs(em_dir_l2), infer = c(TRUE, TRUE))) %>%
+  dplyr::transmute(Comparison = "Direction (avg.)", contrast = as.character(contrast),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "None (single test)")
+
+# Populations within legs and within ovary
+c_pop_tis <- as.data.frame(summary(pairs(em_pop_by_tis_l2, adjust = "tukey"), infer = c(TRUE, TRUE))) %>%
+  dplyr::transmute(Comparison = dplyr::recode(as.character(Tissue), !!!nice),
+                   contrast = as.character(contrast),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "Tukey")
+
+# Legs vs ovary within each population (BH across the 4 populations)
+c_tis_pop <- as.data.frame(summary(pairs(em_tis_by_pop_l2), infer = c(TRUE, TRUE),
+                                   by = NULL, adjust = "BH")) %>%
+  dplyr::transmute(Comparison = "Legs vs ovary",
+                   contrast = dplyr::recode(as.character(Population), !!!nice),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "BH")
+
+# Populations within A-biased and within B-biased genes
+c_pop_dir <- as.data.frame(summary(pairs(em_pop_by_dir_l2, adjust = "tukey"), infer = c(TRUE, TRUE))) %>%
+  dplyr::transmute(Comparison = paste(dplyr::recode(as.character(direction), !!!nice), "genes"),
+                   contrast = as.character(contrast),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "Tukey")
+
+# A- vs B-biased within each population (BH across the 4 populations)
+c_dir_pop <- as.data.frame(summary(pairs(em_dir_by_pop_l2), infer = c(TRUE, TRUE),
+                                   by = NULL, adjust = "BH")) %>%
+  dplyr::transmute(Comparison = "A- vs B-biased within population",
+                   contrast = dplyr::recode(as.character(Population), !!!nice),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "BH")
+
+# A/B ratio between populations (BH)
+# contrast looks like "(A_biased / B_biased axi_PG) / (A_biased / B_biased axg)"
+c_dir_between <- as.data.frame(summary(pairs(pairs(em_dir_by_pop_l2), by = NULL, adjust = "BH"),
+                                       infer = c(TRUE, TRUE))) %>%
+  dplyr::mutate(p1 = stringr::str_match(contrast, "^\\(A_biased / B_biased (\\S+)\\)")[, 2],
+                p2 = stringr::str_match(contrast, "\\(A_biased / B_biased (\\S+)\\)$")[, 2]) %>%
+  dplyr::transmute(Comparison = "A- vs B-biased between populations",
+                   contrast = paste(p1, "/", p2),
+                   Group = "", ratio, SE, asymp.LCL, asymp.UCL, z.ratio, p.value,
+                   Adjustment = "BH")
+
+# combine (used for both the table and the forest plot)
+contrasts_l2 <- dplyr::bind_rows(c_pop, c_tis, c_dir, c_pop_tis, c_tis_pop,
+                                 c_pop_dir, c_dir_pop, c_dir_between) %>%
+  dplyr::mutate(
+    g1 = stringr::str_trim(stringr::str_split_fixed(contrast, " / ", 2)[, 1]),
+    g2 = stringr::str_trim(stringr::str_split_fixed(contrast, " / ", 2)[, 2]),
+    Contrast = ifelse(g2 == "", dplyr::recode(g1, !!!nice),
+                      paste(dplyr::recode(g1, !!!nice), "vs", dplyr::recode(g2, !!!nice)))
+  )
+
+tbl_contrasts_l2 <- contrasts_l2 %>%
+  dplyr::transmute(
+    Comparison,
+    Contrast,
+    Group,
+    Ratio       = round(ratio, 3),
+    SE          = round(SE, 3),
+    `Z ratio`   = round(z.ratio, 2),
+    Padj        = p.value,                       # exact P
+    Adjustment,
+    Significant = ifelse(p.value < 0.05, "Yes", "No"),
+    `95% CI`    = paste0(round(asymp.LCL, 3), "–", round(asymp.UCL, 3))
+  )
+tbl_contrasts_l2
+readr::write_tsv(tbl_contrasts_l2, "model_24_log2dn/m24_log2dn_all_contrasts.tsv")
+
+
+## Emmeans plot ----
+# (top) Population x Tissue, (bottom) Population x direction, shared y range
+em_pt_df_l2 <- as.data.frame(em_pop_by_tis_l2)
+em_pd_df_l2 <- as.data.frame(em_dir_by_pop_l2)
+
+y_range_l2 <- range(c(em_pt_df_l2$asymp.LCL, em_pt_df_l2$asymp.UCL,
+                      em_pd_df_l2$asymp.LCL, em_pd_df_l2$asymp.UCL))
+
+fig_emm_pt_l2 <- ggplot(em_pt_df_l2, aes(x = Population, y = response, colour = Tissue)) +
+  geom_point(position = position_dodge(width = 0.4), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.4)) +
+  scale_x_discrete(labels = pop_labs) +
+  scale_colour_discrete(labels = c(legs = "Legs", ovary = "Ovary")) +
+  coord_cartesian(ylim = y_range_l2) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "Tissue") +
+  theme_bw(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), legend.title = element_text(face = "bold"))
+
+fig_emm_pd_l2 <- ggplot(em_pd_df_l2, aes(x = Population, y = response, colour = direction)) +
+  geom_point(position = position_dodge(width = 0.4), size = 2) +
+  geom_errorbar(aes(ymin = asymp.LCL, ymax = asymp.UCL), width = 0.15,
+                position = position_dodge(width = 0.4)) +
+  scale_x_discrete(labels = pop_labs) +
+  scale_colour_manual(values = c(A_biased = "#0072B2", B_biased = "#D55E00"),
+                      labels = c(A_biased = "A-biased", B_biased = "B-biased")) +
+  coord_cartesian(ylim = y_range_l2) +
+  labs(x = NULL, y = "HEB magnitude (|log2FC|)", colour = "HEB") +
+  theme_bw(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), legend.title = element_text(face = "bold"))
+
+fig_emm_l2 <- fig_emm_pt_l2 / fig_emm_pd_l2
+fig_emm_l2
+ggsave("model_24_log2dn/emmeans_interactions.pdf", fig_emm_l2, width = 7, height = 7, device = cairo_pdf)
+
+
+## Forest plot ----
+forest_l2 <- contrasts_l2 %>%
+  dplyr::mutate(block = factor(Comparison, levels = unique(Comparison)),
+                y_id  = paste0(block, "___", Contrast),
+                sig   = dplyr::case_when(p.value < 0.001 ~ "***", p.value < 0.01 ~ "**",
+                                         p.value < 0.05 ~ "*", TRUE ~ "")) %>%
+  dplyr::mutate(y_id = factor(y_id, levels = rev(unique(y_id))))
+
+fig_forest_l2 <- ggplot(forest_l2, aes(x = ratio, y = y_id, colour = p.value < 0.05)) +
+  geom_vline(xintercept = 1, linetype = "dashed", colour = "grey50") +
+  geom_pointrange(aes(xmin = asymp.LCL, xmax = asymp.UCL), size = 0.3) +
+  geom_text(aes(x = asymp.UCL, label = sig), hjust = -0.3, size = 3.5, colour = "black") +
+  scale_colour_manual(values = c(`TRUE` = "firebrick", `FALSE` = "grey50"), guide = "none") +
+  scale_y_discrete(labels = function(x) sub(".*___", "", x)) +
+  scale_x_log10(breaks = c(0.8, 0.9, 1, 1.1, 1.2, 1.3),
+                expand = expansion(mult = c(0.02, 0.08))) +
+  facet_grid(block ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  labs(x = "Ratio (log scale)", y = NULL) +
+  theme_bw(base_size = 11) +
+  theme(strip.placement = "outside",
+        strip.text.y.left = element_text(angle = 0, face = "bold", hjust = 1),
+        strip.background = element_blank(),
+        panel.grid.minor = element_blank())
+fig_forest_l2
+ggsave("model_24_log2dn/forest_plot_contrasts.pdf", fig_forest_l2, width = 9, height = 12, device = cairo_pdf)
+
+
+## dN vs HEB magnitude plot ----
+# model prediction averaged over population, tissue and direction, x on log2 scale
+pred_dN_l2 <- as.data.frame(ggemmeans(m_glmm_24_log2dn, terms = "log2_dN [-14:-1 by=0.25]")) %>%
+  dplyr::filter(x >= log2(0.0001), x <= max(heb_all_dn$log2_dN))
+
+# slope label (log-link scale)
+coef_dN_l2 <- fixef(m_glmm_24_log2dn)$cond["log2_dN"]
+se_dN_l2   <- sqrt(diag(vcov(m_glmm_24_log2dn)$cond))["log2_dN"]
+
+lab_dN_l2 <- paste0("β = ", round(coef_dN_l2, 3),
+                    " (95% CI ", round(coef_dN_l2 - 1.96 * se_dN_l2, 3), "–",
+                    round(coef_dN_l2 + 1.96 * se_dN_l2, 3), ")\n",
+                    "χ²(1) = ", round(anova_l2["log2_dN", "Chisq"], 2),
+                    ", P = ", fmt_p(anova_l2["log2_dN", "Pr(>Chisq)"]))
+
+# % change in HEB magnitude per doubling of dN (for the text)
+(exp(coef_dN_l2) - 1) * 100
+
+fig_dN_l2 <- ggplot() +
+  geom_point(data = heb_all_dn %>% dplyr::filter(dN > 0.0001),
+             aes(x = log2_dN, y = all_genes_HEB_mag), colour = "grey50", alpha = 0.1, size = 0.6) +
+  geom_ribbon(data = pred_dN_l2, aes(x = x, ymin = conf.low, ymax = conf.high),
+              fill = "#4472C4", alpha = 0.3) +
+  geom_line(data = pred_dN_l2, aes(x = x, y = predicted), colour = "#4472C4", linewidth = 1.1) +
+  annotate("text", x = Inf, y = Inf, label = lab_dN_l2, hjust = 1.05, vjust = 1.3, size = 3.4) +
+  scale_x_continuous(breaks = c(-12.5, -10, -7.5, -5, -2.5),
+                     labels = function(x) signif(2^x, 1)) +
+  coord_cartesian(ylim = c(0, 3)) +            # hides extreme tail from view only
+  labs(x = "dN", y = "HEB magnitude (|log2FC|)") +
+  theme_bw(base_size = 12) +
+  theme(panel.grid.minor = element_blank())
+fig_dN_l2
+ggsave("model_24_log2dn/HEB_vs_dN.pdf", fig_dN_l2, width = 6.5, height = 4.5, device = cairo_pdf)
+
+# number of orthologs hidden from the plot (for the caption)
+heb_all_dn %>% dplyr::filter(dN <= 0.0001) %>% dplyr::distinct(OG) %>% nrow()
+
+
+
+
+
+
+
+
+
+
+
+
 
 
