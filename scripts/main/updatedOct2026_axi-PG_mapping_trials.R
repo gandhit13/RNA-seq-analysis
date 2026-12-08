@@ -793,31 +793,30 @@ ggsave(file.path(OUT_TRIAL, "axi_PG_volcano_3x2.pdf"), width = 12, height = 15)
 
 # UpSetR overlapping orthologs --------------------------------------------
 
-# Extract dominant list from each method
+## Extract dominant list from each method
 get_dominant <- function(obj, direction) {
   obj$res_df$Orthogroup[obj$res_df$dominance == direction]
 }
 
-# A dominant
+## A dominant
 eagle_vcf_legs_A   <- get_dominant(axi_PG_eagle_vcf_legs,  "A_dominant")
-star_legs_A        <- get_dominant(axi_PG_star_legs,        "A_dominant")
-eagle_ngi_legs_A   <- get_dominant(axi_PG_eagle_ngi_legs,   "A_dominant")
+star_legs_A        <- get_dominant(axi_PG_star_legs,       "A_dominant")
+eagle_ngi_legs_A   <- get_dominant(axi_PG_eagle_ngi_legs,  "A_dominant")
 
-eagle_vcf_ovary_A  <- get_dominant(axi_PG_eagle_vcf_ovary,  "A_dominant")
-star_ovary_A       <- get_dominant(axi_PG_star_ovary,        "A_dominant")
-eagle_ngi_ovary_A  <- get_dominant(axi_PG_eagle_ngi_ovary,   "A_dominant")
+eagle_vcf_ovary_A  <- get_dominant(axi_PG_eagle_vcf_ovary, "A_dominant")
+star_ovary_A       <- get_dominant(axi_PG_star_ovary,      "A_dominant")
+eagle_ngi_ovary_A  <- get_dominant(axi_PG_eagle_ngi_ovary, "A_dominant")
 
-# B1 dominant
+## B1 dominant
 eagle_vcf_legs_B1  <- get_dominant(axi_PG_eagle_vcf_legs,  "B1_dominant")
-star_legs_B1       <- get_dominant(axi_PG_star_legs,        "B1_dominant")
-eagle_ngi_legs_B1  <- get_dominant(axi_PG_eagle_ngi_legs,   "B1_dominant")
+star_legs_B1       <- get_dominant(axi_PG_star_legs,       "B1_dominant")
+eagle_ngi_legs_B1  <- get_dominant(axi_PG_eagle_ngi_legs,  "B1_dominant")
 
-eagle_vcf_ovary_B1 <- get_dominant(axi_PG_eagle_vcf_ovary,  "B1_dominant")
-star_ovary_B1      <- get_dominant(axi_PG_star_ovary,        "B1_dominant")
-eagle_ngi_ovary_B1 <- get_dominant(axi_PG_eagle_ngi_ovary,   "B1_dominant")
+eagle_vcf_ovary_B1 <- get_dominant(axi_PG_eagle_vcf_ovary, "B1_dominant")
+star_ovary_B1      <- get_dominant(axi_PG_star_ovary,      "B1_dominant")
+eagle_ngi_ovary_B1 <- get_dominant(axi_PG_eagle_ngi_ovary, "B1_dominant")
 
-
-# A dominant
+## Set lists
 upset_A <- list(
   "Eagle-VCF Legs"  = eagle_vcf_legs_A,
   "STAR Legs"       = star_legs_A,
@@ -827,7 +826,6 @@ upset_A <- list(
   "Eagle-NGI Ovary" = eagle_ngi_ovary_A
 )
 
-# B1 dominant
 upset_B1 <- list(
   "Eagle-VCF Legs"  = eagle_vcf_legs_B1,
   "STAR Legs"       = star_legs_B1,
@@ -837,49 +835,55 @@ upset_B1 <- list(
   "Eagle-NGI Ovary" = eagle_ngi_ovary_B1
 )
 
-# Convert to binary matrix for UpSetR
+## Convert to binary matrix for UpSetR (check.names = FALSE keeps the set names as written)
 make_upset_df <- function(set_list) {
   all_ogs <- unique(unlist(set_list))
-  df <- as.data.frame(lapply(set_list, function(x) as.integer(all_ogs %in% x)))
+  df <- as.data.frame(lapply(set_list, function(x) as.integer(all_ogs %in% x)),
+                      check.names = FALSE)
   rownames(df) <- all_ogs
   df
 }
 
 upset_df_A  <- make_upset_df(upset_A)
 upset_df_B1 <- make_upset_df(upset_B1)
+colnames(upset_df_A)   # should show "Eagle-VCF Legs", "STAR Legs", ...
 
+## Colours: one per method
+COL_METHOD <- c(vcf = "#0072B2", star = "#E69F00", ngi = "#009E73")
 
-# Plot
-pdf(file.path(OUT_TRIAL, "upset_HEB_by_dominant_MappingMethods_padj0.05_min10counts.pdf"), 
+## Symmetric set order so the colour vector reads the same in either direction
+SET_ORDER <- c("Eagle-NGI Legs", "Eagle-NGI Ovary",
+               "STAR Legs",      "STAR Ovary",
+               "Eagle-VCF Legs", "Eagle-VCF Ovary")
+
+## Colour each set by its method
+SET_COLS <- unname(COL_METHOD[case_when(
+  str_detect(SET_ORDER, "NGI")  ~ "ngi",
+  str_detect(SET_ORDER, "STAR") ~ "star",
+  str_detect(SET_ORDER, "VCF")  ~ "vcf")])
+# Plot function (UpSetR:: avoids the clash with ComplexUpset)
+plot_upset <- function(upset_df, set_label) {
+  UpSetR::upset(upset_df,
+                sets            = SET_ORDER,
+                keep.order      = TRUE,
+                order.by        = "freq",
+                decreasing      = TRUE,
+                mb.ratio        = c(0.6, 0.4),
+                point.size      = 4,
+                line.size       = 1,
+                sets.bar.color  = SET_COLS,
+                main.bar.color  = "grey30",
+                mainbar.y.label = "Orthogroup intersections",
+                sets.x.label    = set_label,
+                # intersection title, intersection ticks, set title, set ticks, set names, bar numbers
+                text.scale      = c(2.2, 1.8, 1.8, 1.6, 2, 1.7))
+}
+
+## Plot
+pdf(file.path(OUT_TRIAL, "upset_HEB_by_dominant_MappingMethods_padj0.05_min10counts.pdf"),
     width = 14, height = 8)
-
-upset(upset_df_A,
-      sets            = colnames(upset_df_A),
-      order.by        = "freq",
-      decreasing      = TRUE,
-      mb.ratio        = c(0.6, 0.4),
-      point.size      = 3,
-      line.size       = 0.8,
-      sets.bar.color  = c(rep("#4A7BB7", 3), rep("#D76C6C", 3)),
-      main.bar.color  = "grey30",
-      mainbar.y.label = "Orthogroup intersections",
-      sets.x.label    = "Total A-dominant",
-      text.scale      = c(1.3, 1.2, 1.1, 1, 1.1, 1)
-)
-
-upset(upset_df_B1,
-      sets            = colnames(upset_df_B1),
-      order.by        = "freq",
-      decreasing      = TRUE,
-      mb.ratio        = c(0.6, 0.4),
-      point.size      = 3,
-      line.size       = 0.8,
-      sets.bar.color  = c(rep("#4A7BB7", 3), rep("#D76C6C", 3)),
-      main.bar.color  = "grey30",
-      mainbar.y.label = "Orthogroup intersections",
-      sets.x.label    = "Total B1-dominant",
-      text.scale      = c(1.3, 1.2, 1.1, 1, 1.1, 1)
-)
+plot_upset(upset_df_A,  "Total A-dominant")
+plot_upset(upset_df_B1, "Total B1-dominant")
 dev.off()
 
 
